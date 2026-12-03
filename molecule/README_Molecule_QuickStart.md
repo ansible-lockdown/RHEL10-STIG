@@ -162,8 +162,8 @@ RHEL 10 / Rocky 10 ship a current Python (3.12) with full `dnf` Python bindings,
 | `system_is_container` | `true` | Gates container-incompatible tasks (auditd, FIPS, kernel sysctls, mount changes, GRUB, etc.) - see `vars/is_container.yml`. |
 | `skip_reboot` | `true` | Suppresses reboot handlers (containers can't reboot). |
 | `ansible_become` | `false` | The container runs as root, so privilege escalation is unnecessary and `become` would need sudo installed and configured. |
-| `setup_audit` | `true` | Installs the goss binary and the audit content so the scan can run. |
-| `run_audit` | `true` | Runs the pre- and post-remediation goss scans as part of the converge. |
+| `setup_audit` | `true` | Installs the syver binary and the audit content so the scan can run. |
+| `run_audit` | `true` | Runs the pre- and post-remediation syver scans as part of the converge. |
 
 > These are also re-set as play vars in `converge.yml` with identical values. Play vars outrank
 > host vars, so the `converge.yml` copy is the one that takes effect.
@@ -185,4 +185,4 @@ molecule converge -- --extra-vars 'audit_git_version=<your-qa-branch>'
 - This role's open issues: `github.com/ansible-lockdown/RHEL10-STIG/issues`
 - Ansible Lockdown Discord (linked from the role README badge)
 - Molecule docs: `molecule.readthedocs.io`
-- Goss output format: `github.com/krameff/goss`
+- Syver output format (the goss format): `github.com/krameff/syver`

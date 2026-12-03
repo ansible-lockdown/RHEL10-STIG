@@ -108,7 +108,7 @@
     - V-281298
     - NIST800-53R4_AC-6
   block:
-    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | ansible.builtin.systemd
+    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | Create drop-in directory
       ansible.builtin.file:
         path: /etc/systemd/system.conf.d/
         state: directory
@@ -116,21 +116,18 @@
         owner: root
         group: root
 
-    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | ansible.builtin.lineinfile
+    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | Remove drop-in without .conf extension
+      ansible.builtin.file:
+        path: /etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction
+        state: absent
+
+    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | Write drop-in
       ansible.builtin.template:
         src: etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction.j2
-        dest: /etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction
+        dest: /etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction.conf
         mode: 'go-wx'
         owner: root
         group: root
-      notify: Systemd daemon reload
-
-    - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled | ansible.builtin.lineinfile
-      ansible.builtin.lineinfile:
-        path: /etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction
-        regexp: ^CtrlAltDelBurstAction=none
-        line: CtrlAltDelBurstAction=none
-        mode: 'go-wx'
       notify: Systemd daemon reload
 
 - name: HIGH | RHEL-10-700960 | PATCH | The x86 Ctrl-Alt-Delete key sequence must be disabled on RHEL 10

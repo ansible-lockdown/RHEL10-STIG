@@ -94,7 +94,7 @@
     - name: "HIGH | RHEL-10-600730 | AUDIT | RHEL 10 must employ FIPS 140-3-approved cryptographic hashing algorithms for all stored passwords. | Get user accounts not using FIPS 140-2 hashing"
       ansible.builtin.shell: |
         set -o pipefail
-        cat /etc/shadow | grep -v "*" | grep -v "!" | grep -v '$6$' | cut -d':' -f1
+        cat /etc/shadow | grep -v "*" | grep -v "!" | grep -vF ':$6$' | cut -d':' -f1
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
@@ -105,8 +105,8 @@
       when:
         - discovered_non_fips_hashed_accounts.stdout | length > 0
         - rhel10stig_disruption_high
-        - "'root' not in item"
-        - ansible_facts['env']['SUDO_USER'] not in item
+        - item != 'root'
+        - item != rhel10stig_playbook_user
       ansible.builtin.command: "passwd -l {{ item }}"
       changed_when: true
       loop: "{{ discovered_non_fips_hashed_accounts.stdout_lines }}"

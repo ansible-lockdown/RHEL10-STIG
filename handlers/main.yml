@@ -72,6 +72,12 @@
   ansible.builtin.command: grub2-mkconfig -o /boot/grub2/grub.cfg --update-bls-cmdline
   changed_when: true
 
+- name: Update crypto policies
+  ansible.builtin.dnf:
+    name: crypto-policies
+    state: latest
+  listen: Install crypto policies
+
 - name: Reinstall crypto policies
   ansible.builtin.command: dnf -y reinstall crypto-policies
   changed_when: true

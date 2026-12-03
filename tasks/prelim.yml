@@ -27,6 +27,7 @@
   ansible.builtin.command: cat /proc/sys/crypto/fips_enabled
   changed_when: false
   failed_when: prelim_current_fips_enabled.rc not in [ 0, 1, 127 ]
+  check_mode: false
   register: prelim_current_fips_enabled
 
 - name: PRELIM | Discover Interactive UID MIN and MIN from logins.def
@@ -164,6 +165,7 @@
   args:
     executable: "{{ rhel10stig_shell_executable }}"
   changed_when: false
+  check_mode: false
   register: prelim_auditd_logfile_path
 
 # Added to ensure ssh drop in file exists if not default /etc/ssh/sshd_config

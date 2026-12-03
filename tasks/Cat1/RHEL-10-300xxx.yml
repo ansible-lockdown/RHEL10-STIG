@@ -51,9 +51,10 @@
       register: discovered_crypto_policies_check
 
     - name: "HIGH | RHEL-10-300010 | AUDIT | RHEL 10 must implement a FIPS 140-3-compliant systemwide cryptographic policy. | capture file info"
-      when: rhel10stig_disruption_high
       ansible.builtin.command: grep -E 'rsa_size|hash' /etc/crypto-policies/state/CURRENT.pol
       changed_when: false
+      failed_when: discovered_crypto_policies_config.rc not in [ 0, 1 ]
+      check_mode: false
       register: discovered_crypto_policies_config
 
     - name: "HIGH | RHEL-10-300010 | AUDIT | RHEL 10 must implement a FIPS 140-3-compliant systemwide cryptographic policy. | Set fact from output"
@@ -205,7 +206,7 @@
     - name: "HIGH | RHEL-10-300040 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
       when:
         - not rhel10stig_disruption_high
-        - "(rhel10stig_sshd_config_ciphers not in discovered_openssh_server_ciphers.stdout"
+        - "rhel10stig_sshd_config_ciphers not in discovered_openssh_server_ciphers.stdout"
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:

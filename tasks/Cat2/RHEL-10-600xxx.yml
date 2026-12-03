@@ -144,7 +144,7 @@
         - rhel10stig_disruption_high
         - discovered_users_passwd_max is defined
         - discovered_users_passwd_max.stdout | length > 0
-        - "ansible_user not in item"
+        - item != rhel10stig_playbook_user
       ansible.builtin.command: "passwd -x {{ rhel10stig_pass_max_days }} {{ item }}"
       changed_when: true
       failed_when: discovered_users_passwd_max.rc not in [ 0, 1 ]
