@@ -593,7 +593,7 @@
     - name: "MEDIUM | RHEL-10-400145 | AUDIT | RHEL 10 must be configured so that all system device files are correctly labeled to prevent unauthorized modification. | / scan"
       ansible.builtin.shell: |
         set -o pipefail
-        find /dev \( -context *:unlabeled_t:* -o -context *:device_t:* \) \( -type c -o -type b \) -printf "%p %Z" | grep -v 'vmci'
+        find /dev \( -context *:unlabeled_t:* -o -context *:device_t:* \) \( -type c -o -type b \) -printf "%p\n" | grep -v 'vmci'
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false

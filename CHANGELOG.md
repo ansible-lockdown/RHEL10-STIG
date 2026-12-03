@@ -210,6 +210,85 @@
   fires its handler, so the control is a no-op
 - deliberately not renamed: existing entries in this file, which record what was true when written
 
+- **The crypto-policies handler failed on a host one point release behind its repositories.**
+  `Reinstall crypto policies` runs `dnf -y reinstall crypto-policies`, which can only reinstall
+  the installed version. Once Rocky Linux 10.3 replaced 10.2 in the mirrors, a host or image
+  still carrying the 10.2 build `crypto-policies-20260216` got `No packages marked for
+  reinstall` and the play failed after every control had run. A new `Update crypto policies`
+  handler on the same `Install crypto policies` notification now brings the package to the
+  repository version first. It changes nothing on a current host
+
+- **RHEL-10-000500 failed in check mode on a FIPS host.** `PRELIM | Check current FIPS mode` reads
+  `/proc/sys/crypto/fips_enabled` with `command`, which check mode skips, so the assertion compared
+  an empty result with `1`. The read now runs in check mode too (addresses
+  ansible-lockdown/RHEL10-STIG#19; thank you @ArtisanLabWorks)
+
+- **RHEL-10-300010 stopped the play when `rhel10stig_disruption_high` was false, its default.** The
+  read of `/etc/crypto-policies/state/CURRENT.pol` ran only with disruption on, and the next task
+  used its output either way. The read is read-only, so it now always runs, in check mode as well,
+  and accepts a file with no matching line. With disruption off, the warning for a non-compliant
+  policy can now fire (addresses ansible-lockdown/RHEL10-STIG#20; thank you @ArtisanLabWorks)
+
+- **RHEL-10-300040 stopped the play when `rhel10stig_disruption_high` was false.** The condition
+  on its warning count opened a parenthesis it never closed, so the expression failed to parse.
+  The parenthesis is gone (addresses ansible-lockdown/RHEL10-STIG#21; thank you @ArtisanLabWorks)
+
+- **RHEL-10-200532 stopped the play on a host with no default IPv4 route.** The default for
+  `rhel10stig_custom_firewall_interface` read the interface of the default route, which such a
+  host does not have. It is now an empty list there, no interface is moved into the zone, and the
+  role warns and counts it. The task also passed the list to `firewalld` joined with commas, which
+  takes one interface, so two interfaces were stored as a single name such as `eth0,dummy0` that
+  matches no interface, and the play reported success. It now adds each interface in the list.
+  Hosts with several interfaces, or none on the default route, set the list (addresses
+  ansible-lockdown/RHEL10-STIG#22; thank you @ArtisanLabWorks)
+
+- **RHEL-10-400145 failed on any host with an unlabeled device file.** The scan printed each match
+  with `-printf "%p %Z"`, which has no newline, so every match and its SELinux context ran together
+  as one loop item and `restorecon` was handed the context as a path. It now prints one path per
+  line (addresses ansible-lockdown/RHEL10-STIG#23; thank you @ArtisanLabWorks)
+
+- **RHEL-10-600110 stopped the play when `ansible_user` was not set.** It skipped the connecting
+  account with `ansible_user not in item`, which errors when neither the inventory nor `-u` sets
+  `ansible_user`, and as a substring test also skipped any account whose name contained it. It now
+  compares each account with `rhel10stig_playbook_user`, which falls back to `SUDO_USER` and then
+  `rhel10stig_default_user`. RHEL-10-600730 had the same pattern with `SUDO_USER`, which a run
+  connecting as root does not set, and skipped any account whose name contained `root`; it now
+  skips only `root` and `rhel10stig_playbook_user`. Its scan also listed accounts that already use
+  SHA-512: `grep -v '$6$'` reads the trailing `$` as an end-of-line anchor, so it removed nothing,
+  and with `rhel10stig_disruption_high` on the task locked those compliant accounts. It now removes
+  them with `grep -vF ':$6$'` (addresses ansible-lockdown/RHEL10-STIG#24; thank you
+  @ArtisanLabWorks)
+- **The audit binary is now syver v0.16.0 instead of goss v0.5.0.** Syver is the signed,
+  regularly updated continuation of the krameff goss fork and reads the same `goss.yml` audit
+  content. `audit_bin` is now `/usr/local/bin/syver`, and `audit_bin_version` pins the v0.16.0
+  release and its published checksums. The `linux-amd64` and `linux-arm64` asset names are
+  lower case, so the download URL lowers `audit_pkg_arch_name`. `audit_bin_verify_signature`
+  (default false) installs `sequoia-sqv`, verifies the release `SHA256SUMS` signature against
+  `audit_bin_signing_key_fingerprint`, and checks that the signed file lists the pinned
+  checksum before the download. Leave it false on FIPS hosts: the signing key is Ed25519, which
+  the FIPS crypto policy rejects. `prelim_goss_available` is now `prelim_audit_bin_available`,
+  and the pre-remediation check names the audit binary rather than goss
+- **RHEL-10-700950 wrote a drop-in systemd could never read.** The file was created as
+  `/etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction`, with no `.conf` extension, and systemd
+  only reads `*.conf` from a drop-in directory, so the Ctrl-Alt-Delete burst sequence stayed
+  enabled while the run reported success. The file is now `55-CtrlAltDel-BurstAction.conf`, as
+  the benchmark names it, and the file without the extension is removed
+- **Five controls stopped a check-mode run.** RHEL-10-700950 ran
+  `lineinfile` on its drop-in after the template that writes it, and check mode does not create
+  the file; the template already writes `CtrlAltDelBurstAction=none`, so the `lineinfile` is gone.
+  RHEL-10-200563 edited `usbguard-daemon.conf` before check mode had installed usbguard; it now
+  skips the edit in check mode while the file is absent, and a real run is unchanged.
+  RHEL-10-400165 and 400190, on any host, were handed an empty path because
+  `PRELIM | Discover auditd_logfile_path` is skipped in check mode; the read is read-only, so it
+  now runs in check mode too. RHEL-10-700040 refused to replace a regular `/etc/issue.net` with
+  the symlink, because check mode does not delete the file first; the link now sets `force`, which
+  in a real run only applies to the regular file the task before it removes
+- **RHEL-10-200563 left the shipped `AuditBackend=FileAudit` in place.** Its pattern matched only a
+  line that already read `AuditBackend=LinuxAudit`, so on a stock `usbguard-daemon.conf` it added
+  `AuditBackend=LinuxAudit` below the existing `AuditBackend=FileAudit` instead of replacing it.
+  It now removes any other `AuditBackend` line, which also repairs a host that already has both,
+  and sets `AuditBackend=LinuxAudit`
+
 ## Based on STIG V1R2 - 2026 August - Contributing guide and README refresh
 
 - replaced `CONTRIBUTING.rst` with `CONTRIBUTING.md`, carrying the current Ansible-Lockdown

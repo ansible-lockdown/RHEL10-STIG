@@ -242,7 +242,20 @@
         zone: "{{ rhel10stig_custom_firewall_zone }}"
         permanent: true
         state: enabled
-        interface: "{{ rhel10stig_custom_firewall_interface | join(',') }}"
+        interface: "{{ item }}"
+      loop: "{{ rhel10stig_custom_firewall_interface }}"
+
+    - name: "MEDIUM | RHEL-10-200532 | WARN | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems."
+      when: rhel10stig_custom_firewall_interface | length == 0
+      ansible.builtin.debug:
+        msg: "Warning!! No interface was moved into the {{ rhel10stig_custom_firewall_zone }} zone because rhel10stig_custom_firewall_interface is empty, which is its default on a host with no default IPv4 route. Set it to the interfaces to protect"
+
+    - name: "MEDIUM | RHEL-10-200532 | WARN | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems."
+      when: rhel10stig_custom_firewall_interface | length == 0
+      ansible.builtin.import_tasks:
+        file: warning_facts.yml
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-200532"
 
     - name: "MEDIUM | RHEL-10-200532 | AUDIT | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems. | Get default zone"
       ansible.builtin.command: "firewall-cmd --get-default-zone"
@@ -411,12 +424,28 @@
     - V-280965
     - NIST800-53R4_AU-12
     - usbguard
-  ansible.builtin.lineinfile:
-    path: /etc/usbguard/usbguard-daemon.conf
-    regexp: '^AuditBackend=LinuxAudit$'
-    line: 'AuditBackend=LinuxAudit'
-    state: present
-  notify: Restart usbguard
+  block:
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Check for usbguard-daemon.conf"
+      ansible.builtin.stat:
+        path: /etc/usbguard/usbguard-daemon.conf
+      register: discovered_usbguard_daemon_conf
+
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Remove other AuditBackend lines"
+      when: discovered_usbguard_daemon_conf.stat.exists or not ansible_check_mode
+      ansible.builtin.lineinfile:
+        path: /etc/usbguard/usbguard-daemon.conf
+        regexp: '^\s*AuditBackend\s*=(?!LinuxAudit\s*$)'
+        state: absent
+      notify: Restart usbguard
+
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Set AuditBackend"
+      when: discovered_usbguard_daemon_conf.stat.exists or not ansible_check_mode
+      ansible.builtin.lineinfile:
+        path: /etc/usbguard/usbguard-daemon.conf
+        regexp: '^\s*AuditBackend\s*='
+        line: 'AuditBackend=LinuxAudit'
+        state: present
+      notify: Restart usbguard
 
 - name: "MEDIUM | RHEL-10-200570 | PATCH | RHEL 10 must have the policycoreutils package installed."
   when: rhel10stig_200570

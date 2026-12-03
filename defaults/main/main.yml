@@ -630,7 +630,10 @@ rhel10stig_dns_processing_mode: 'none'
 ## Firewalld
 # rhel10stig_custom_firewall_zone is the desired name for the firewall zone
 rhel10stig_custom_firewall_zone: "drop"
-rhel10stig_custom_firewall_interface: "{{ [ansible_facts['default_ipv4']['interface']] }}"
+# Interfaces moved into that zone. Defaults to the one carrying the default IPv4 route, or an
+# empty list when the host has no default route; with an empty list no interface is moved and
+# the role warns. Set the list explicitly on hosts without a default route or with several interfaces.
+rhel10stig_custom_firewall_interface: "{{ [ansible_facts['default_ipv4']['interface']] if ansible_facts['default_ipv4']['interface'] is defined else [] }}"
 
 # rhel10stig_white_list_services is the services that you want to allow through initially for the new firewall zone
 # This can also be a port number if no service exists
