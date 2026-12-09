@@ -685,7 +685,7 @@
   loop_control:
     label: "{{ item.device }}"
 
-- name: "MEDIUM | RHEL-10-700200 | PATCH | RHEL 10 must prevent special devices on nonroot local partitions."
+- name: "MEDIUM | RHEL-10-700200 | AUDIT | RHEL 10 must prevent special devices on nonroot local partitions."
   when: rhel10stig_700200
   tags:
     - RHEL-10-700200
@@ -1552,7 +1552,7 @@
         mode: 'go-wx'
       loop: "{{ discovered_dconf_db.stdout_lines }}"
 
-- name: "MEDIUM | RHEL-10-700800 | PATCH | RHEL 10 must ensure effective dconf policy matches the policy keyfiles."
+- name: "MEDIUM | RHEL-10-700800 | AUDIT | RHEL 10 must ensure effective dconf policy matches the policy keyfiles."
   when:
     - rhel10stig_700800
     - rhel10stig_gui
@@ -1793,7 +1793,7 @@
         path: /etc/profile.d/tmout.sh
       register: discovered_timeout_script
 
-    - name: "MEDIUM | RHEL-10-700920 | AUDIT | RHEL 10 must automatically exit interactive command shell user sessions after 15 minutes of inactivity. | create file"
+    - name: "MEDIUM | RHEL-10-700920 | PATCH | RHEL 10 must automatically exit interactive command shell user sessions after 15 minutes of inactivity. | create file"
       when: not discovered_timeout_script.stat.exists
       ansible.builtin.template:
         src: etc/profile.d/tmout.sh.j2
@@ -1802,7 +1802,7 @@
         owner: root
         mode: 'u+x,go-w,go+x'
 
-    - name: "MEDIUM | RHEL-10-700920 | AUDIT | RHEL 10 must automatically exit interactive command shell user sessions after 15 minutes of inactivity. | Edit file"
+    - name: "MEDIUM | RHEL-10-700920 | PATCH | RHEL 10 must automatically exit interactive command shell user sessions after 15 minutes of inactivity. | Edit file"
       when: discovered_timeout_script.stat.exists
       ansible.builtin.lineinfile:
         path: /etc/profile.d/tmout.sh
@@ -1824,7 +1824,7 @@
     - NIST800-53R4_CM-6
   notify: Restart sshd service
   block:
-    - name: "MEDIUM | RHEL-10-700930 | AUDIT | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
+    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
         path: "{{ item.path }}"
@@ -1834,7 +1834,7 @@
       register: discovered_clientaliveinterval_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
-    - name: "MEDIUM | RHEL-10-700930 | AUDIT | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
+    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
       ansible.builtin.lineinfile:
         path: "{{ rhel10stig_sshd_config_file }}"
         regexp: (?i)^ClientAliveInterval\s*([1-9]|[1-5][0-9]{1,2}|600)

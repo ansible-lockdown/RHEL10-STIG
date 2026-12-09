@@ -1,5 +1,57 @@
 # RHEL10STIG
 
+## Based on STIG V1R2 - 2026 December - Remote syslog forwarder fix
+
+- **RHEL-10-200642 wrote a forwarder to the role's placeholder log server, and the forwarder never
+  loaded.** With the rule on, the task wrote `/etc/rsyslog.d/99-forwarding.conf` targeting the
+  default `10.10.10.10` port 9999 with peer `central.example.net`, whether or not a log server was
+  configured; with `rhel10stig_disruption_high` on, RHEL-10-200644 to RHEL-10-200646 wrote the same
+  file. The template also passed the legacy `@@` prefix as omfwd's `protocol` and spelled the queue
+  size `que.size`; rsyslog rejects both (`invalid protocol "@@"`, `parameter 'que.size' not known`)
+  and drops the action. `rhel10stig_rsyslog_remote_server_ip` now defaults to empty: the four tasks
+  then write nothing and warn, and RHEL-10-200642 removes the placeholder forwarder (a
+  `99-forwarding.conf` targeting `10.10.10.10`, and the legacy `*.* @@10.10.10.10:9999` line) that
+  earlier releases wrote. A file pointing anywhere else is left alone. When the address is set, the
+  template uses `protocol="tcp"` and `queue.size`, and every write restarts rsyslog. RHEL-10-200646
+  treated a host with only `gtls` (or only `ossl`) as missing the driver, since it required both;
+  the check text accepts either, and so does the task now. On Rocky 10 the old task wrote the
+  placeholder and `rsyslogd -N1` reported both errors; the new task removed it from a host hardened
+  by the old release, wrote a forwarder that `rsyslogd -N1` accepts when a server is set, and a
+  second run changed nothing
+
+- **The GPG check controls left an indented `gpgcheck=0` in place, rewrote enabled lines and skipped
+  repositories with no `gpgcheck`.** RHEL-10-001030 and RHEL-10-001040 matched `gpgcheck` and
+  `localpkg_gpgcheck` only at the start of a line and rewrote whatever line matched last. dnf reads
+  an indented `gpgcheck=0` below `gpgcheck=1` as a continuation of that line and turns GPG checking
+  off, and the task left it in place. RHEL-10-001050 searched only repository files that already
+  contained the word `gpgcheck`, so a repository section with no `gpgcheck` line stayed unverified.
+  Each control now sets every active line that is not `1` (this release's check text accepts only
+  `1`) to `1` at any indentation, adds the key where it is missing (to `[main]`, or to each
+  repository section), and leaves enabled lines as they are. On Rocky 10 with those lines planted,
+  the old tasks left dnf's effective `gpgcheck` off and RHEL-10-001030 and RHEL-10-001050 failing
+  the audit; the new ones turned it on and fixed all three, check mode wrote nothing, and a second
+  run changed none of them
+
+- **Task labels now match what each task does.** 21 tasks or blocks labeled PATCH, and twelve tasks
+  inside them, only audited or warned, for example RHEL-10-001020, RHEL-10-300030 to RHEL-10-300060,
+  RHEL-10-400105 to RHEL-10-400140 and RHEL-10-800060. They are now labeled AUDIT, or WARN where
+  they only warn. Nine tasks labeled AUDIT changed the host, among them the RHEL-10-200602 fapolicyd
+  rule file, the RHEL-10-400145 `restorecon` and the RHEL-10-800000 firewalld zone, and are now
+  labeled PATCH. Only the label in each task name changed
+
+- **`defaults/main/main.yml` is laid out by task file, and every setting is described.** After the
+  role-wide sections (metadata, scope and risk, host environment, run behavior, and the settings
+  `tasks/prelim.yml` reads), there is one section per task file in the order `tasks/main.yml` runs
+  them. Each lists its rule toggles in task order, then the settings that file reads, each with what
+  it sets and the STIG limit where there is one; 62 settings had no description before. Comments
+  that cited control numbers not in this release (`232035`, `232220`, `232225`, `411015`, `653030`)
+  and commented-out variables no task reads are gone. No variable is renamed, and apart from
+  `rhel10stig_additional_fips_crypto_subpolicies_list`, which now defaults to an empty list instead
+  of null, no value changes; a parsed comparison of the old and new files confirms it, and the audit
+  bridge renders the same output from both. Comments in `defaults/main/audit.yml` that named
+  `audit_conf_copy` and `audit_files_url`, which do not exist, now name `audit_conf_source`, and the
+  example audit archive URL uses the `benchmark_` branch prefix
+
 ## Based on STIG V1R2 - 2026 October - Community updates
 
 - **279 task names did not match the benchmark title.** The text after `PATCH |` or `AUDIT |` is what

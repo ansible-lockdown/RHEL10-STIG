@@ -1,6 +1,6 @@
 ---
 
-- name: "MEDIUM | RHEL-10-001020 | PATCH | RHEL 10 must ensure cryptographic verification of vendor software packages."
+- name: "MEDIUM | RHEL-10-001020 | AUDIT | RHEL 10 must ensure cryptographic verification of vendor software packages."
   when: rhel10stig_001020
   tags:
     - RHEL-10-001020

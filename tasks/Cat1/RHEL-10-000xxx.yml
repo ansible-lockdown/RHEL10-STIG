@@ -1,6 +1,6 @@
 ---
 
-- name: HIGH | RHEL-10-000500 | PATCH | RHEL 10 must enable FIPS mode.
+- name: HIGH | RHEL-10-000500 | WARN | RHEL 10 must enable FIPS mode.
   when:
     - rhel10stig_000500
     - not skip_fips_mode

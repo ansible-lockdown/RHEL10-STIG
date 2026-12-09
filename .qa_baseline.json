@@ -38,6 +38,13 @@
       "check": "unused_vars"
     },
     {
+      "file": "defaults/main/main.yml",
+      "line": 1035,
+      "description": "Defined but never referenced: 'rhel10stig_sysctl_file_default'",
+      "severity": "warning",
+      "check": "unused_vars"
+    },
+    {
       "file": "templates/lockdown_audit.yml.j2",
       "line": 7,
       "description": "Referenced but not defined: 'rhel10stig_os_distribution'",
