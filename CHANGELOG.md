@@ -1,5 +1,57 @@
 # RHEL10STIG
 
+## Based on STIG V1R2 - 2026 December - Remote syslog forwarder fix
+
+- **RHEL-10-200642 wrote a forwarder to the role's placeholder log server, and the forwarder never
+  loaded.** With the rule on, the task wrote `/etc/rsyslog.d/99-forwarding.conf` targeting the
+  default `10.10.10.10` port 9999 with peer `central.example.net`, whether or not a log server was
+  configured; with `rhel10stig_disruption_high` on, RHEL-10-200644 to RHEL-10-200646 wrote the same
+  file. The template also passed the legacy `@@` prefix as omfwd's `protocol` and spelled the queue
+  size `que.size`; rsyslog rejects both (`invalid protocol "@@"`, `parameter 'que.size' not known`)
+  and drops the action. `rhel10stig_rsyslog_remote_server_ip` now defaults to empty: the four tasks
+  then write nothing and warn, and RHEL-10-200642 removes the placeholder forwarder (a
+  `99-forwarding.conf` targeting `10.10.10.10`, and the legacy `*.* @@10.10.10.10:9999` line) that
+  earlier releases wrote. A file pointing anywhere else is left alone. When the address is set, the
+  template uses `protocol="tcp"` and `queue.size`, and every write restarts rsyslog. RHEL-10-200646
+  treated a host with only `gtls` (or only `ossl`) as missing the driver, since it required both;
+  the check text accepts either, and so does the task now. On Rocky 10 the old task wrote the
+  placeholder and `rsyslogd -N1` reported both errors; the new task removed it from a host hardened
+  by the old release, wrote a forwarder that `rsyslogd -N1` accepts when a server is set, and a
+  second run changed nothing
+
+- **The GPG check controls left an indented `gpgcheck=0` in place, rewrote enabled lines and skipped
+  repositories with no `gpgcheck`.** RHEL-10-001030 and RHEL-10-001040 matched `gpgcheck` and
+  `localpkg_gpgcheck` only at the start of a line and rewrote whatever line matched last. dnf reads
+  an indented `gpgcheck=0` below `gpgcheck=1` as a continuation of that line and turns GPG checking
+  off, and the task left it in place. RHEL-10-001050 searched only repository files that already
+  contained the word `gpgcheck`, so a repository section with no `gpgcheck` line stayed unverified.
+  Each control now sets every active line that is not `1` (this release's check text accepts only
+  `1`) to `1` at any indentation, adds the key where it is missing (to `[main]`, or to each
+  repository section), and leaves enabled lines as they are. On Rocky 10 with those lines planted,
+  the old tasks left dnf's effective `gpgcheck` off and RHEL-10-001030 and RHEL-10-001050 failing
+  the audit; the new ones turned it on and fixed all three, check mode wrote nothing, and a second
+  run changed none of them
+
+- **Task labels now match what each task does.** 21 tasks or blocks labeled PATCH, and twelve tasks
+  inside them, only audited or warned, for example RHEL-10-001020, RHEL-10-300030 to RHEL-10-300060,
+  RHEL-10-400105 to RHEL-10-400140 and RHEL-10-800060. They are now labeled AUDIT, or WARN where
+  they only warn. Nine tasks labeled AUDIT changed the host, among them the RHEL-10-200602 fapolicyd
+  rule file, the RHEL-10-400145 `restorecon` and the RHEL-10-800000 firewalld zone, and are now
+  labeled PATCH. Only the label in each task name changed
+
+- **`defaults/main/main.yml` is laid out by task file, and every setting is described.** After the
+  role-wide sections (metadata, scope and risk, host environment, run behavior, and the settings
+  `tasks/prelim.yml` reads), there is one section per task file in the order `tasks/main.yml` runs
+  them. Each lists its rule toggles in task order, then the settings that file reads, each with what
+  it sets and the STIG limit where there is one; 62 settings had no description before. Comments
+  that cited control numbers not in this release (`232035`, `232220`, `232225`, `411015`, `653030`)
+  and commented-out variables no task reads are gone. No variable is renamed, and apart from
+  `rhel10stig_additional_fips_crypto_subpolicies_list`, which now defaults to an empty list instead
+  of null, no value changes; a parsed comparison of the old and new files confirms it, and the audit
+  bridge renders the same output from both. Comments in `defaults/main/audit.yml` that named
+  `audit_conf_copy` and `audit_files_url`, which do not exist, now name `audit_conf_source`, and the
+  example audit archive URL uses the `benchmark_` branch prefix
+
 ## Based on STIG V1R2 - 2026 October - Community updates
 
 - **279 task names did not match the benchmark title.** The text after `PATCH |` or `AUDIT |` is what
@@ -209,6 +261,85 @@
   `changed_when: false` and `notify: Update dconf`. A task that can never report changed never
   fires its handler, so the control is a no-op
 - deliberately not renamed: existing entries in this file, which record what was true when written
+
+- **The crypto-policies handler failed on a host one point release behind its repositories.**
+  `Reinstall crypto policies` runs `dnf -y reinstall crypto-policies`, which can only reinstall
+  the installed version. Once Rocky Linux 10.3 replaced 10.2 in the mirrors, a host or image
+  still carrying the 10.2 build `crypto-policies-20260216` got `No packages marked for
+  reinstall` and the play failed after every control had run. A new `Update crypto policies`
+  handler on the same `Install crypto policies` notification now brings the package to the
+  repository version first. It changes nothing on a current host
+
+- **RHEL-10-000500 failed in check mode on a FIPS host.** `PRELIM | Check current FIPS mode` reads
+  `/proc/sys/crypto/fips_enabled` with `command`, which check mode skips, so the assertion compared
+  an empty result with `1`. The read now runs in check mode too (addresses
+  ansible-lockdown/RHEL10-STIG#19; thank you @ArtisanLabWorks)
+
+- **RHEL-10-300010 stopped the play when `rhel10stig_disruption_high` was false, its default.** The
+  read of `/etc/crypto-policies/state/CURRENT.pol` ran only with disruption on, and the next task
+  used its output either way. The read is read-only, so it now always runs, in check mode as well,
+  and accepts a file with no matching line. With disruption off, the warning for a non-compliant
+  policy can now fire (addresses ansible-lockdown/RHEL10-STIG#20; thank you @ArtisanLabWorks)
+
+- **RHEL-10-300040 stopped the play when `rhel10stig_disruption_high` was false.** The condition
+  on its warning count opened a parenthesis it never closed, so the expression failed to parse.
+  The parenthesis is gone (addresses ansible-lockdown/RHEL10-STIG#21; thank you @ArtisanLabWorks)
+
+- **RHEL-10-200532 stopped the play on a host with no default IPv4 route.** The default for
+  `rhel10stig_custom_firewall_interface` read the interface of the default route, which such a
+  host does not have. It is now an empty list there, no interface is moved into the zone, and the
+  role warns and counts it. The task also passed the list to `firewalld` joined with commas, which
+  takes one interface, so two interfaces were stored as a single name such as `eth0,dummy0` that
+  matches no interface, and the play reported success. It now adds each interface in the list.
+  Hosts with several interfaces, or none on the default route, set the list (addresses
+  ansible-lockdown/RHEL10-STIG#22; thank you @ArtisanLabWorks)
+
+- **RHEL-10-400145 failed on any host with an unlabeled device file.** The scan printed each match
+  with `-printf "%p %Z"`, which has no newline, so every match and its SELinux context ran together
+  as one loop item and `restorecon` was handed the context as a path. It now prints one path per
+  line (addresses ansible-lockdown/RHEL10-STIG#23; thank you @ArtisanLabWorks)
+
+- **RHEL-10-600110 stopped the play when `ansible_user` was not set.** It skipped the connecting
+  account with `ansible_user not in item`, which errors when neither the inventory nor `-u` sets
+  `ansible_user`, and as a substring test also skipped any account whose name contained it. It now
+  compares each account with `rhel10stig_playbook_user`, which falls back to `SUDO_USER` and then
+  `rhel10stig_default_user`. RHEL-10-600730 had the same pattern with `SUDO_USER`, which a run
+  connecting as root does not set, and skipped any account whose name contained `root`; it now
+  skips only `root` and `rhel10stig_playbook_user`. Its scan also listed accounts that already use
+  SHA-512: `grep -v '$6$'` reads the trailing `$` as an end-of-line anchor, so it removed nothing,
+  and with `rhel10stig_disruption_high` on the task locked those compliant accounts. It now removes
+  them with `grep -vF ':$6$'` (addresses ansible-lockdown/RHEL10-STIG#24; thank you
+  @ArtisanLabWorks)
+- **The audit binary is now syver v0.16.0 instead of goss v0.5.0.** Syver is the signed,
+  regularly updated continuation of the krameff goss fork and reads the same `goss.yml` audit
+  content. `audit_bin` is now `/usr/local/bin/syver`, and `audit_bin_version` pins the v0.16.0
+  release and its published checksums. The `linux-amd64` and `linux-arm64` asset names are
+  lower case, so the download URL lowers `audit_pkg_arch_name`. `audit_bin_verify_signature`
+  (default false) installs `sequoia-sqv`, verifies the release `SHA256SUMS` signature against
+  `audit_bin_signing_key_fingerprint`, and checks that the signed file lists the pinned
+  checksum before the download. Leave it false on FIPS hosts: the signing key is Ed25519, which
+  the FIPS crypto policy rejects. `prelim_goss_available` is now `prelim_audit_bin_available`,
+  and the pre-remediation check names the audit binary rather than goss
+- **RHEL-10-700950 wrote a drop-in systemd could never read.** The file was created as
+  `/etc/systemd/system.conf.d/55-CtrlAltDel-BurstAction`, with no `.conf` extension, and systemd
+  only reads `*.conf` from a drop-in directory, so the Ctrl-Alt-Delete burst sequence stayed
+  enabled while the run reported success. The file is now `55-CtrlAltDel-BurstAction.conf`, as
+  the benchmark names it, and the file without the extension is removed
+- **Five controls stopped a check-mode run.** RHEL-10-700950 ran
+  `lineinfile` on its drop-in after the template that writes it, and check mode does not create
+  the file; the template already writes `CtrlAltDelBurstAction=none`, so the `lineinfile` is gone.
+  RHEL-10-200563 edited `usbguard-daemon.conf` before check mode had installed usbguard; it now
+  skips the edit in check mode while the file is absent, and a real run is unchanged.
+  RHEL-10-400165 and 400190, on any host, were handed an empty path because
+  `PRELIM | Discover auditd_logfile_path` is skipped in check mode; the read is read-only, so it
+  now runs in check mode too. RHEL-10-700040 refused to replace a regular `/etc/issue.net` with
+  the symlink, because check mode does not delete the file first; the link now sets `force`, which
+  in a real run only applies to the regular file the task before it removes
+- **RHEL-10-200563 left the shipped `AuditBackend=FileAudit` in place.** Its pattern matched only a
+  line that already read `AuditBackend=LinuxAudit`, so on a stock `usbguard-daemon.conf` it added
+  `AuditBackend=LinuxAudit` below the existing `AuditBackend=FileAudit` instead of replacing it.
+  It now removes any other `AuditBackend` line, which also repairs a host that already has both,
+  and sets `AuditBackend=LinuxAudit`
 
 ## Based on STIG V1R2 - 2026 August - Contributing guide and README refresh
 

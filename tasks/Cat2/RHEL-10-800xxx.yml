@@ -14,7 +14,7 @@
     - NIST800-53R4_CM-7
     - firewalld
   block:
-    - name: "MEDIUM | RHEL-10-800000 | AUDIT | RHEL 10 must control remote access methods. | Add firewall rules"
+    - name: "MEDIUM | RHEL-10-800000 | PATCH | RHEL 10 must control remote access methods. | Add firewall rules"
       ansible.posix.firewalld:
         zone: "{{ rhel10stig_custom_firewall_zone }}"
         permanent: true
@@ -40,14 +40,14 @@
           - "{{ discovered_rhel10stig_firewalld_list_all.stdout_lines }}"
       changed_when: false
 
-    - name: "MEDIUM | RHEL-10-800000 | PATCH | RHEL 10 must control remote access methods. | Include warning tasks"
+    - name: "MEDIUM | RHEL-10-800000 | WARN | RHEL 10 must control remote access methods. | Include warning tasks"
       when: discovered_rhel10stig_firewalld_list_all.stdout_lines is defined
       ansible.builtin.include_tasks:
         file: warning_facts.yml
       vars:
         warn_control_id: "MEDIUM | RHEL-10-800000"
 
-- name: "MEDIUM | RHEL-10-800010 | PATCH | RHEL 10 must be configured to prohibit or restrict the use of functions, ports, protocols, and/or services, as defined in the Ports, Protocols, and Services Management (PPSM) Category Assignments List (CAL) and vulnerability assessments."
+- name: "MEDIUM | RHEL-10-800010 | AUDIT | RHEL 10 must be configured to prohibit or restrict the use of functions, ports, protocols, and/or services, as defined in the Ports, Protocols, and Services Management (PPSM) Category Assignments List (CAL) and vulnerability assessments."
   when: rhel10stig_800010
   tags:
     - RHEL-10-800010
@@ -74,7 +74,7 @@
           - "{{ discovered_rhel10stig_firewalld_list_all_zones.stdout_lines }}"
       changed_when: false
 
-    - name: "MEDIUM | RHEL-10-800010 | PATCH | RHEL 10 must be configured to prohibit or restrict the use of functions, ports, protocols, and/or services, as defined in the Ports, Protocols, and Services Management (PPSM) Category Assignments List (CAL) and vulnerability assessments. | Add firewall rules"
+    - name: "MEDIUM | RHEL-10-800010 | WARN | RHEL 10 must be configured to prohibit or restrict the use of functions, ports, protocols, and/or services, as defined in the Ports, Protocols, and Services Management (PPSM) Category Assignments List (CAL) and vulnerability assessments. | Add firewall rules"
       when: discovered_rhel10stig_firewalld_list_all_zones.stdout_lines is defined
       ansible.builtin.include_tasks:
         file: warning_facts.yml
@@ -93,7 +93,7 @@
     - NIST800-53R4_CM-5
     - network
   block:
-    - name: "MEDIUM | RHEL-10-800020 | PATCH | RHEL 10 must enforce that network interfaces not be in promiscuous mode."
+    - name: "MEDIUM | RHEL-10-800020 | AUDIT | RHEL 10 must enforce that network interfaces not be in promiscuous mode."
       ansible.builtin.shell: |
         set -o pipefail
         ip link | grep -Ei '^[0-9]*promisc' | cut -d ':' -f2
@@ -113,14 +113,14 @@
       loop: "{{ discovered_ip_link_promisc.stdout_lines }}"
       notify: Restart NetworkManager
 
-    - name: "MEDIUM | RHEL-10-800020 | PATCH | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Alert Warning"
+    - name: "MEDIUM | RHEL-10-800020 | WARN | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Alert Warning"
       when:
         - discovered_ip_link_promisc is defined and discovered_ip_link_promisc.stdout | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.debug:
         msg: "Warning!! You have interfaces set to promiscuous mode {{ discovered_ip_link_promisc.stdout_lines }}"
 
-    - name: "MEDIUM | RHEL-10-800020 | PATCH | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Include warning tasks"
+    - name: "MEDIUM | RHEL-10-800020 | WARN | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Include warning tasks"
       when:
         - discovered_ip_link_promisc is defined and discovered_ip_link_promisc.stdout | length > 0
         - not rhel10stig_disruption_high
@@ -190,7 +190,7 @@
     owner: root
     group: root
 
-- name: "MEDIUM | RHEL-10-800060 | PATCH | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution."
+- name: "MEDIUM | RHEL-10-800060 | AUDIT | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution."
   when: rhel10stig_800060
   tags:
     - RHEL-10-800060
@@ -213,12 +213,12 @@
       failed_when: false
       register: discovered_resolv_conf_nameservers_count
 
-    - name: "MEDIUM | RHEL-10-800060 | PATCH | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Alert Warning"
+    - name: "MEDIUM | RHEL-10-800060 | WARN | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Alert Warning"
       when: discovered_resolv_conf_nameservers_count.stdout | int < 2
       ansible.builtin.debug:
         msg: "Warning!! You have less than two name servers configured in resolv.conf"
 
-    - name: "MEDIUM | RHEL-10-800060 | PATCH | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Include warning tasks"
+    - name: "MEDIUM | RHEL-10-800060 | WARN | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Include warning tasks"
       when: discovered_resolv_conf_nameservers_count.stdout | int < 2
       ansible.builtin.include_tasks:
         file: warning_facts.yml

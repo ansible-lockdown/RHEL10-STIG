@@ -242,7 +242,20 @@
         zone: "{{ rhel10stig_custom_firewall_zone }}"
         permanent: true
         state: enabled
-        interface: "{{ rhel10stig_custom_firewall_interface | join(',') }}"
+        interface: "{{ item }}"
+      loop: "{{ rhel10stig_custom_firewall_interface }}"
+
+    - name: "MEDIUM | RHEL-10-200532 | WARN | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems."
+      when: rhel10stig_custom_firewall_interface | length == 0
+      ansible.builtin.debug:
+        msg: "Warning!! No interface was moved into the {{ rhel10stig_custom_firewall_zone }} zone because rhel10stig_custom_firewall_interface is empty, which is its default on a host with no default IPv4 route. Set it to the interfaces to protect"
+
+    - name: "MEDIUM | RHEL-10-200532 | WARN | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems."
+      when: rhel10stig_custom_firewall_interface | length == 0
+      ansible.builtin.import_tasks:
+        file: warning_facts.yml
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-200532"
 
     - name: "MEDIUM | RHEL-10-200532 | AUDIT | RHEL 10 must employ a deny-all, allow-by-exception policy for allowing connections to other systems. | Get default zone"
       ansible.builtin.command: "firewall-cmd --get-default-zone"
@@ -411,12 +424,28 @@
     - V-280965
     - NIST800-53R4_AU-12
     - usbguard
-  ansible.builtin.lineinfile:
-    path: /etc/usbguard/usbguard-daemon.conf
-    regexp: '^AuditBackend=LinuxAudit$'
-    line: 'AuditBackend=LinuxAudit'
-    state: present
-  notify: Restart usbguard
+  block:
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Check for usbguard-daemon.conf"
+      ansible.builtin.stat:
+        path: /etc/usbguard/usbguard-daemon.conf
+      register: discovered_usbguard_daemon_conf
+
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Remove other AuditBackend lines"
+      when: discovered_usbguard_daemon_conf.stat.exists or not ansible_check_mode
+      ansible.builtin.lineinfile:
+        path: /etc/usbguard/usbguard-daemon.conf
+        regexp: '^\s*AuditBackend\s*=(?!LinuxAudit\s*$)'
+        state: absent
+      notify: Restart usbguard
+
+    - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon. | Set AuditBackend"
+      when: discovered_usbguard_daemon_conf.stat.exists or not ansible_check_mode
+      ansible.builtin.lineinfile:
+        path: /etc/usbguard/usbguard-daemon.conf
+        regexp: '^\s*AuditBackend\s*='
+        line: 'AuditBackend=LinuxAudit'
+        state: present
+      notify: Restart usbguard
 
 - name: "MEDIUM | RHEL-10-200570 | PATCH | RHEL 10 must have the policycoreutils package installed."
   when: rhel10stig_200570
@@ -545,7 +574,7 @@
         - rhel10stig_disruption_high
         - rhel10stig_allow_fapolicy_updates
       block:
-        - name: "MEDIUM | RHEL-10-200602 | AUDIT | RHEL 10 must be configured to employ a deny-all, permit-by-exception policy to allow the execution of authorized software programs. | capture fapolicy state"
+        - name: "MEDIUM | RHEL-10-200602 | PATCH | RHEL 10 must be configured to employ a deny-all, permit-by-exception policy to allow the execution of authorized software programs. | capture fapolicy state"
           ansible.builtin.template:
             src: etc/fapolicyd/rules.d/99-stig-whitelist.rules.j2
             dest: /etc/fapolicyd/rules.d/99-stig-whitelist.rules
@@ -714,7 +743,7 @@
       changed_when: false
       register: discovered_opensc_loaded_card_driver
 
-    - name: "MEDIUM | RHEL-10-200621 | AUDIT | RHEL 10 must use the common access card (CAC) smart card driver. | get state"
+    - name: "MEDIUM | RHEL-10-200621 | PATCH | RHEL 10 must use the common access card (CAC) smart card driver. | get state"
       when: "'cac' not in discovered_opensc_loaded_card_driver.stdout"
       ansible.builtin.command: opensc-tool --set-conf-entry app:default:card_drivers:cac
       changed_when: true
@@ -888,20 +917,63 @@
     - rsyslog
   block:
     - name: MEDIUM | RHEL-10-200642 | PATCH | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog. | add remote log server
-      when: rhel10stig_rsyslog_legacy_offload
+      when:
+        - rhel10stig_rsyslog_remote_server_ip | length > 0
+        - rhel10stig_rsyslog_legacy_offload
+      notify: Restart rsyslog
       ansible.builtin.lineinfile:
         path: /etc/rsyslog.conf
         regexp: '^.*\@\@'
         line: "*.* {{ rhel10stig_rsyslog_remote_server_protocol }}{{ rhel10stig_rsyslog_remote_server_ip }}:{{ rhel10stig_rsyslog_remote_server_port }}"
 
     - name: MEDIUM | RHEL-10-200642 | PATCH | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog. | add remote log server
-      when: not rhel10stig_rsyslog_legacy_offload
+      when:
+        - rhel10stig_rsyslog_remote_server_ip | length > 0
+        - not rhel10stig_rsyslog_legacy_offload
+      notify: Restart rsyslog
       ansible.builtin.template:
         src: etc/rsyslog.d/99-forwarding.conf.j2
         dest: /etc/rsyslog.d/99-forwarding.conf
         mode: 'u-x,go-wx'
         owner: root
         group: root
+
+    - name: MEDIUM | RHEL-10-200642 | AUDIT | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog. | find the placeholder forwarder written by earlier releases
+      when: rhel10stig_rsyslog_remote_server_ip | length == 0
+      ansible.builtin.find:
+        paths: /etc/rsyslog.d
+        patterns: 99-forwarding.conf
+        contains: '^target="10\.10\.10\.10"$'
+      register: discovered_rsyslog_placeholder_forwarder
+
+    - name: MEDIUM | RHEL-10-200642 | PATCH | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog. | remove the placeholder forwarder written by earlier releases
+      when:
+        - rhel10stig_rsyslog_remote_server_ip | length == 0
+        - discovered_rsyslog_placeholder_forwarder.files | length > 0
+      notify: Restart rsyslog
+      ansible.builtin.file:
+        path: /etc/rsyslog.d/99-forwarding.conf
+        state: absent
+
+    - name: MEDIUM | RHEL-10-200642 | PATCH | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog. | remove the placeholder legacy forwarding line written by earlier releases
+      when: rhel10stig_rsyslog_remote_server_ip | length == 0
+      notify: Restart rsyslog
+      ansible.builtin.lineinfile:
+        path: /etc/rsyslog.conf
+        regexp: '^\*\.\* @@10\.10\.10\.10:9999$'
+        state: absent
+
+    - name: MEDIUM | RHEL-10-200642 | WARN | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog.
+      when: rhel10stig_rsyslog_remote_server_ip | length == 0
+      ansible.builtin.debug:
+        msg: "Warning!! rhel10stig_rsyslog_remote_server_ip is not set, so no remote forwarding was configured. Set it to your log server, or confirm how audit records leave this host, to meet RHEL-10-200642"
+
+    - name: MEDIUM | RHEL-10-200642 | WARN | RHEL 10 must be configured to forward audit records via TCP to a different system or media from the system being audited via rsyslog.
+      when: rhel10stig_rsyslog_remote_server_ip | length == 0
+      ansible.builtin.import_tasks:
+        file: warning_facts.yml
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-200642"
 
 - name: "MEDIUM | RHEL-10-200643 | PATCH | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation."
   when:
@@ -983,6 +1055,7 @@
     - name: "MEDIUM | RHEL-10-200644 | PATCH | RHEL 10 must authenticate the remote logging server for off-loading audit logs via rsyslog."
       when:
         - rhel10stig_disruption_high
+        - rhel10stig_rsyslog_remote_server_ip | length > 0
         - discovered_rsyslog_remote_auth_x509 is defined
         - "'x509' not in discovered_rsyslog_remote_auth_x509.stdout"
         - not rhel10stig_rsyslog_legacy_offload
@@ -995,7 +1068,7 @@
 
     - name: "MEDIUM | RHEL-10-200644 | WARN | RHEL 10 must authenticate the remote logging server for off-loading audit logs via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_auth_x509 is defined
         - "'x509' not in discovered_rsyslog_remote_auth_x509.stdout"
       ansible.builtin.debug:
@@ -1003,7 +1076,7 @@
 
     - name: "MEDIUM | RHEL-10-200644 | WARN | RHEL 10 must authenticate the remote logging server for off-loading audit logs via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_auth_x509 is defined
         - "'x509' not in discovered_rsyslog_remote_auth_x509.stdout"
       ansible.builtin.import_tasks:
@@ -1039,9 +1112,11 @@
     - name: "MEDIUM | RHEL-10-200645 | PATCH | RHEL 10 must encrypt the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
         - rhel10stig_disruption_high
+        - rhel10stig_rsyslog_remote_server_ip | length > 0
         - discovered_rsyslog_remote_stream_driver is defined
         - discovered_rsyslog_remote_stream_driver.rc == 2
         - not rhel10stig_rsyslog_legacy_offload
+      notify: Restart rsyslog
       ansible.builtin.template:
         src: etc/rsyslog.d/99-forwarding.conf.j2
         dest: /etc/rsyslog.d/99-forwarding.conf
@@ -1051,7 +1126,7 @@
 
     - name: "MEDIUM | RHEL-10-200645 | WARN | RHEL 10 must encrypt the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_stream_driver is defined
         - discovered_rsyslog_remote_stream_driver.rc == 2
       ansible.builtin.debug:
@@ -1059,7 +1134,7 @@
 
     - name: "MEDIUM | RHEL-10-200645 | WARN | RHEL 10 must encrypt the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_stream_driver is defined
         - discovered_rsyslog_remote_stream_driver.rc == 2
       ansible.builtin.import_tasks:
@@ -1091,9 +1166,11 @@
     - name: "MEDIUM | RHEL-10-200646 | PATCH | RHEL 10 must encrypt, via the gtls driver, the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
         - rhel10stig_disruption_high
+        - rhel10stig_rsyslog_remote_server_ip | length > 0
         - discovered_rsyslog_remote_netstream_driver is defined
-        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout or 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
+        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout and 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
         - not rhel10stig_rsyslog_legacy_offload
+      notify: Restart rsyslog
       ansible.builtin.template:
         src: etc/rsyslog.d/99-forwarding.conf.j2
         dest: /etc/rsyslog.d/99-forwarding.conf
@@ -1103,17 +1180,17 @@
 
     - name: "MEDIUM | RHEL-10-200646 | WARN | RHEL 10 must encrypt, via the gtls driver, the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_netstream_driver is defined
-        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout or 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
+        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout and 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
       ansible.builtin.debug:
         msg: "Warning!! Please ensure rule RHEL-10-200646 remote syslog control requirements are met for your environment"
 
     - name: "MEDIUM | RHEL-10-200646 | WARN | RHEL 10 must encrypt, via the gtls driver, the transfer of audit records off-loaded onto a different system or media from the system being audited via rsyslog."
       when:
-        - not rhel10stig_disruption_high
+        - not rhel10stig_disruption_high or rhel10stig_rsyslog_remote_server_ip | length == 0
         - discovered_rsyslog_remote_netstream_driver is defined
-        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout or 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
+        - "'gtls' not in discovered_rsyslog_remote_netstream_driver.stdout and 'ossl' not in discovered_rsyslog_remote_netstream_driver.stdout"
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:
@@ -1329,7 +1406,7 @@
 # RHEL-10-200692 and RHEL-10-700670 are gated on postfix being present in
 # ansible_facts['packages'], which prelim gathers before this install. Without
 # this refresh both controls skip on a first run and only apply on a second.
-- name: "MEDIUM | RHEL-10-200690 | PATCH | RHEL 10 must notify designated personnel if baseline configurations are changed in an unauthorized manner. | Refresh package facts"
+- name: "MEDIUM | RHEL-10-200690 | AUDIT | RHEL 10 must notify designated personnel if baseline configurations are changed in an unauthorized manner. | Refresh package facts"
   when:
     - rhel10stig_200690
     - discovered_postfix_install is changed

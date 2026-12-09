@@ -51,9 +51,10 @@
       register: discovered_crypto_policies_check
 
     - name: "HIGH | RHEL-10-300010 | AUDIT | RHEL 10 must implement a FIPS 140-3-compliant systemwide cryptographic policy. | capture file info"
-      when: rhel10stig_disruption_high
       ansible.builtin.command: grep -E 'rsa_size|hash' /etc/crypto-policies/state/CURRENT.pol
       changed_when: false
+      failed_when: discovered_crypto_policies_config.rc not in [ 0, 1 ]
+      check_mode: false
       register: discovered_crypto_policies_config
 
     - name: "HIGH | RHEL-10-300010 | AUDIT | RHEL 10 must implement a FIPS 140-3-compliant systemwide cryptographic policy. | Set fact from output"
@@ -99,7 +100,7 @@
       vars:
         warn_control_id: "HIGH | RHEL-10-300010"
 
-- name: "HIGH | RHEL-10-300030 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections."
+- name: "HIGH | RHEL-10-300030 | AUDIT | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections."
   when:
     - rhel10stig_300030
     - rhel10stig_sshd_required
@@ -132,7 +133,7 @@
       changed_when: false
       register: discovered_openssh_ciphers
 
-    - name: "HIGH | RHEL-10-300030 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections. | Correct if wrong"
+    - name: "HIGH | RHEL-10-300030 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections. | Correct if wrong"
       when:
         - rhel10stig_disruption_high
         - "discovered_openssh_ciphers.stdout != rhel10stig_sshd_config_ciphers"
@@ -159,7 +160,7 @@
       vars:
         warn_control_id: "HIGH | RHEL-10-300030"
 
-- name: "HIGH | RHEL-10-300040 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
+- name: "HIGH | RHEL-10-300040 | AUDIT | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
   when:
     - rhel10stig_300040
     - rhel10stig_sshd_required
@@ -182,7 +183,7 @@
       changed_when: false
       register: discovered_openssh_server_ciphers
 
-    - name: "HIGH | RHEL-10-300040 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections. | Correct if wrong"
+    - name: "HIGH | RHEL-10-300040 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections. | Correct if wrong"
       when:
         - "rhel10stig_sshd_config_ciphers not in discovered_openssh_server_ciphers.stdout"
         - rhel10stig_disruption_high
@@ -205,13 +206,13 @@
     - name: "HIGH | RHEL-10-300040 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved encryption ciphers employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
       when:
         - not rhel10stig_disruption_high
-        - "(rhel10stig_sshd_config_ciphers not in discovered_openssh_server_ciphers.stdout"
+        - "rhel10stig_sshd_config_ciphers not in discovered_openssh_server_ciphers.stdout"
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:
         warn_control_id: "HIGH | RHEL-10-300040"
 
-- name: "HIGH | RHEL-10-300050 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections."
+- name: "HIGH | RHEL-10-300050 | AUDIT | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections."
   when:
     - rhel10stig_300050
     - rhel10stig_sshd_required
@@ -234,7 +235,7 @@
       changed_when: false
       register: discovered_openssh_macs
 
-    - name: "HIGH | RHEL-10-300050 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections. | Correct if wrong"
+    - name: "HIGH | RHEL-10-300050 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) clients use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH client connections. | Correct if wrong"
       when:
         - rhel10stig_disruption_high
         - "discovered_openssh_macs.stdout != rhel10stig_sshd_config_macs"
@@ -261,7 +262,7 @@
       vars:
         warn_control_id: "HIGH | RHEL-10-300050"
 
-- name: "HIGH | RHEL-10-300060 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
+- name: "HIGH | RHEL-10-300060 | AUDIT | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections."
   when:
     - rhel10stig_300060
     - rhel10stig_sshd_required
@@ -280,7 +281,7 @@
       changed_when: false
       register: discovered_openssh_server_macs
 
-    - name: "HIGH | RHEL-10-300060 | PATCH | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections. | Correct if wrong"
+    - name: "HIGH | RHEL-10-300060 | WARN | RHEL 10 must be configured so that Secure Shell (SSH) servers use only DOD-approved Message Authentication Codes (MACs) employing FIPS 140-3-validated cryptographic hash algorithms to protect the confidentiality of SSH server connections. | Correct if wrong"
       when:
         - rhel10stig_disruption_high
         - "discovered_openssh_server_macs.stdout != rhel10stig_sshd_config_macs"
@@ -347,7 +348,7 @@
     regexp: ^(#?)\s*include "/etc/crypto-policies/back-ends/bind.config"
     line: 'include "/etc/crypto-policies/back-ends/bind.config";'
 
-- name: "HIGH | RHEL-10-300090 | PATCH | RHEL 10 cryptographic policy must not be overridden."
+- name: "HIGH | RHEL-10-300090 | AUDIT | RHEL 10 cryptographic policy must not be overridden."
   when:
     - rhel10stig_300090
     - not skip_fips_mode
