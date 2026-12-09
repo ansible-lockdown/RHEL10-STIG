@@ -578,7 +578,7 @@
         mode: 'u-x,go-rwx'
         create: true
 
-- name: "MEDIUM | RHEL-10-701240 | PATCH | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key."
+- name: "MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key."
   when: rhel10stig_701240
   tags:
     - RHEL-10-701240
@@ -671,7 +671,7 @@
         mode: 'u-x,go-wx'
       notify: Systemd daemon reload
 
-- name: "MEDIUM | RHEL-10-701270 | PATCH | RHEL 10 must, for PKI-based authentication, validate certificates by constructing a certification path (which includes status information) to an accepted trust anchor."
+- name: "MEDIUM | RHEL-10-701270 | AUDIT | RHEL 10 must, for PKI-based authentication, validate certificates by constructing a certification path (which includes status information) to an accepted trust anchor."
   when: rhel10stig_701270
   tags:
     - RHEL-10-701270

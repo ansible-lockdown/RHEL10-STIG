@@ -40,11 +40,24 @@
     - NIST800-NA
     - dnf
     - packages
-  ansible.builtin.lineinfile:
-    path: /etc/dnf/dnf.conf
-    regexp: ^gpgcheck
-    line: gpgcheck=1
-    state: present
+  block:
+    - name: HIGH | RHEL-10-001030 | AUDIT | RHEL 10 must check the GPG signature of software packages originating from external software repositories before installation. | Read dnf.conf
+      ansible.builtin.slurp:
+        src: /etc/dnf/dnf.conf
+      register: discovered_dnf_conf_gpgcheck
+
+    - name: HIGH | RHEL-10-001030 | PATCH | RHEL 10 must check the GPG signature of software packages originating from external software repositories before installation. | Enable every disabled gpgcheck line
+      ansible.builtin.replace:
+        path: /etc/dnf/dnf.conf
+        regexp: '^[ \t]*gpgcheck[ \t]*=(?![ \t]*1[ \t]*$).*$'
+        replace: gpgcheck=1
+
+    - name: HIGH | RHEL-10-001030 | PATCH | RHEL 10 must check the GPG signature of software packages originating from external software repositories before installation. | Add gpgcheck=1 to [main] when it is not set
+      when: discovered_dnf_conf_gpgcheck.content | b64decode is not search('(?m)^[ \t]*gpgcheck[ \t]*=')
+      ansible.builtin.lineinfile:
+        path: /etc/dnf/dnf.conf
+        line: gpgcheck=1
+        insertafter: '^\[main\]'
 
 - name: HIGH | RHEL-10-001040 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation.
   when: rhel10stig_001040
@@ -58,10 +71,24 @@
     - NIST800-53R4_CM-5
     - dnf
     - packages
-  ansible.builtin.lineinfile:
-    path: /etc/dnf/dnf.conf
-    regexp: ^localpkg_gpgcheck
-    line: localpkg_gpgcheck=1
+  block:
+    - name: HIGH | RHEL-10-001040 | AUDIT | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Read dnf.conf
+      ansible.builtin.slurp:
+        src: /etc/dnf/dnf.conf
+      register: discovered_dnf_conf_localpkg_gpgcheck
+
+    - name: HIGH | RHEL-10-001040 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Enable every disabled localpkg_gpgcheck line
+      ansible.builtin.replace:
+        path: /etc/dnf/dnf.conf
+        regexp: '^[ \t]*localpkg_gpgcheck[ \t]*=(?![ \t]*1[ \t]*$).*$'
+        replace: localpkg_gpgcheck=1
+
+    - name: HIGH | RHEL-10-001040 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Add localpkg_gpgcheck=1 to [main] when it is not set
+      when: discovered_dnf_conf_localpkg_gpgcheck.content | b64decode is not search('(?m)^[ \t]*localpkg_gpgcheck[ \t]*=')
+      ansible.builtin.lineinfile:
+        path: /etc/dnf/dnf.conf
+        line: localpkg_gpgcheck=1
+        insertafter: '^\[main\]'
 
 - name: HIGH | RHEL-10-001050 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation.
   when: rhel10stig_001050
@@ -76,18 +103,27 @@
     - dnf
     - packages
   block:
-    - name: HIGH | RHEL-10-001050 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | find repo files
+    - name: HIGH | RHEL-10-001050 | AUDIT | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Find every repository file
       ansible.builtin.find:
-        path: /etc/yum.repos.d
-        patterns: "*.repo"
-        use_regex: true
-        contains: gpgcheck
+        paths: /etc/yum.repos.d
+        patterns: '*.repo'
         file_type: file
       register: discovered_repo_list
 
-    - name: HIGH | RHEL-10-001050 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Set gpgcheck
+    - name: HIGH | RHEL-10-001050 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Enable every disabled gpgcheck line
       ansible.builtin.replace:
-        path: "{{ item }}"
-        regexp: ^gpgcheck
+        path: "{{ item.path }}"
+        regexp: '^[ \t]*gpgcheck[ \t]*=(?![ \t]*1[ \t]*$).*$'
         replace: gpgcheck=1
       loop: "{{ discovered_repo_list.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: HIGH | RHEL-10-001050 | PATCH | RHEL 10 must check the GPG signature of locally installed software packages before installation. | Add gpgcheck=1 to repositories that do not set it
+      ansible.builtin.replace:
+        path: "{{ item.path }}"
+        regexp: '^(\[[^\]\n]+\][ \t]*\n)(?!(?:(?![ \t]*\[).*\n)*?[ \t]*gpgcheck[ \t]*=)'
+        replace: '\1gpgcheck=1\n'
+      loop: "{{ discovered_repo_list.files }}"
+      loop_control:
+        label: "{{ item.path }}"

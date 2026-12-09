@@ -341,7 +341,7 @@
         owner: root
       loop: "{{ discovered_sys_commands_owner.stdout_lines }}"
 
-- name: "MEDIUM | RHEL-10-400105 | PATCH | RHEL 10 must be configured so that system commands are group-owned by root or a system account."
+- name: "MEDIUM | RHEL-10-400105 | AUDIT | RHEL 10 must be configured so that system commands are group-owned by root or a system account."
   when:
     - rhel10stig_400105
     - rhel10stig_disruption_high
@@ -400,7 +400,7 @@
         owner: root
       loop: "{{ discovered_lib_files_owner.stdout_lines }}"
 
-- name: "MEDIUM | RHEL-10-400115 | PATCH | RHEL 10 must be configured so that library files are group-owned by root or a system account."
+- name: "MEDIUM | RHEL-10-400115 | AUDIT | RHEL 10 must be configured so that library files are group-owned by root or a system account."
   when:
     - rhel10stig_400115
     - rhel10stig_disruption_high
@@ -456,7 +456,7 @@
     - '/usr/lib'
     - '/usr/lib64'
 
-- name: "MEDIUM | RHEL-10-400125 | PATCH | RHEL 10 must be configured so that library directories are group-owned by root or a system account."
+- name: "MEDIUM | RHEL-10-400125 | AUDIT | RHEL 10 must be configured so that library directories are group-owned by root or a system account."
   when: rhel10stig_400125
   tags:
     - RHEL-10-400125
@@ -540,7 +540,7 @@
     - '/etc/cron.weekly'
     - '/etc/crontab'
 
-- name: "MEDIUM | RHEL-10-400140 | PATCH | RHEL 10 must be configured so that world-writable directories are owned by root, sys, bin, or an application user."
+- name: "MEDIUM | RHEL-10-400140 | AUDIT | RHEL 10 must be configured so that world-writable directories are owned by root, sys, bin, or an application user."
   when:
     - rhel10stig_400140
     - rhel10stig_disruption_high
@@ -600,7 +600,7 @@
       failed_when: discovered_unlabelled_files.rc not in [ 0, 1 ]
       register: discovered_unlabelled_files
 
-    - name: "MEDIUM | RHEL-10-400145 | AUDIT | RHEL 10 must be configured so that all system device files are correctly labeled to prevent unauthorized modification. | / scan"
+    - name: "MEDIUM | RHEL-10-400145 | PATCH | RHEL 10 must be configured so that all system device files are correctly labeled to prevent unauthorized modification. | / scan"
       when:
         - discovered_unlabelled_files.stdout | length > 0
         - rhel10stig_disruption_high
@@ -708,7 +708,7 @@
     - file_permissions
     - auditd
   block:
-    - name: "MEDIUM | RHEL-10-400165 | AUDIT | RHEL 10 must enforce group ownership of audit logs by root or by a restricted logging group to prevent unauthorized read access."
+    - name: "MEDIUM | RHEL-10-400165 | PATCH | RHEL 10 must enforce group ownership of audit logs by root or by a restricted logging group to prevent unauthorized read access."
       ansible.builtin.file:
         path: "{{ prelim_auditd_logfile_path.stdout }}"
         group: root

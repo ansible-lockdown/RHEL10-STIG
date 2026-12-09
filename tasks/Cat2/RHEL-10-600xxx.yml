@@ -183,7 +183,7 @@
     regexp: (?i)^(#?)\s*CREATE_HOME (no|yes)
     line: "CREATE_HOME yes"
 
-- name: "MEDIUM | RHEL-10-600130 | PATCH | RHEL 10 must not allow duplicate user IDs (UIDs) to exist for interactive users."
+- name: "MEDIUM | RHEL-10-600130 | AUDIT | RHEL 10 must not allow duplicate user IDs (UIDs) to exist for interactive users."
   when: rhel10stig_600130
   tags:
     - RHEL-10-600130
@@ -196,7 +196,7 @@
     - NIST800-53R4_IA-2
     - NIST800-53R4_IA-8
   block:
-    - name: "MEDIUM | RHEL-10-600130 | PATCH | RHEL 10 must not allow duplicate user IDs (UIDs) to exist for interactive users."
+    - name: "MEDIUM | RHEL-10-600130 | AUDIT | RHEL 10 must not allow duplicate user IDs (UIDs) to exist for interactive users."
       ansible.builtin.shell: |
         set -o pipefail
         cat /etc/passwd | awk -F: '{ print $3}' | sort -n | uniq -d
@@ -982,7 +982,7 @@
         mode: 'go-wx'
       notify: Reboot required
 
-- name: "MEDIUM | RHEL-10-600450 | PATCH | RHEL 10 must not have unauthorized accounts."
+- name: "MEDIUM | RHEL-10-600450 | WARN | RHEL 10 must not have unauthorized accounts."
   when: rhel10stig_600450
   tags:
     - RHEL-10-600450
@@ -1065,7 +1065,7 @@
       vars:
         warn_control_id: "MEDIUM | RHEL-10-600460"
 
-- name: "MEDIUM | RHEL-10-600470 | PATCH | RHEL 10 must have a unique group ID (GID) for each group in /etc/group."
+- name: "MEDIUM | RHEL-10-600470 | AUDIT | RHEL 10 must have a unique group ID (GID) for each group in /etc/group."
   when: rhel10stig_600470
   tags:
     - RHEL-10-600470
