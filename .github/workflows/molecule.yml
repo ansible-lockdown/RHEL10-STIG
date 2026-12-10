@@ -74,10 +74,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v7.1.0
         with:
           # Pinned to 3.12: both converge plays call password_hash('sha512'), which falls back
           # to the stdlib crypt module - removed in 3.13.
@@ -125,7 +125,7 @@ jobs:
       # converge finishing failed=0; verify.yml is a narrow regression check on top of that.
       - name: Upload goss audit output
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: molecule-audit-${{ matrix.scenario }}
           path: molecule_audit_output/
