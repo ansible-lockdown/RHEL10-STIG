@@ -43,7 +43,7 @@ jobs:
       # Checked out under a subdirectory so the checker's own source cannot be mistaken for role
       # content by the scanner.
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           path: role
 
@@ -53,14 +53,28 @@ jobs:
       # would silently degrade audit_vars, shell_pipefail and rule_coverage. Pinned to a release
       # tag so a checker change cannot alter this repo's CI result on its own.
       - name: Check out the QA checker
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           repository: frederickw082922/Repo_QA_Checker
           ref: "2.8.4"
           path: qa-checker
 
+      # Fails when a workflow uses an action that .github/workflows/actions.lock does not pin, or a
+      # pin the runner would reject. Regenerate the lockfile with `gh actions-lock` after changing
+      # any `uses:` line. gh keeps extensions under $XDG_DATA_HOME/gh, here the job's temp directory.
+      - name: Verify the actions lockfile
+        working-directory: role
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XDG_DATA_HOME: ${{ runner.temp }}/gh-data
+        run: |
+          set -euo pipefail
+          gh extension install github/gh-actions-lock --pin v0.5.1
+          gh actions-lock --version
+          gh actions-lock --verify --no-interactive
+
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 
