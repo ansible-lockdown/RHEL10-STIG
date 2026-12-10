@@ -1,5 +1,9 @@
 # RHEL10STIG
 
+## Based on STIG V1R2 - 2026 December - pre-commit.ci autoupdate auto-merge
+
+- **The weekly pre-commit.ci autoupdate pull request into `devel` now merges itself when it is a minor or patch update.** `precommit_ci_automerge.yml` approves it and turns on auto-merge (squash), and GitHub merges once `devel`'s required checks pass. It acts only when pre-commit.ci opened the pull request from its `pre-commit-ci-update-config` branch, made the latest push, changed nothing but `.pre-commit-config.yaml`, and moved no hook to a new major version; anything else is left for a person, with the reason in the job summary. It also does nothing unless "Allow auto-merge" is on and `devel` requires status checks, since without them GitHub would merge untested. It runs on `pull_request_target` because approving needs a write token, and it never checks out the pull request's code
+
 ## Based on STIG V1R2 - 2026 December - Remote syslog forwarder fix
 
 - **RHEL-10-200642 wrote a forwarder to the role's placeholder log server, and the forwarder never
