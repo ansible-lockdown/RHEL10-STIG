@@ -8,6 +8,7 @@
   args:
     executable: "{{ rhel10stig_shell_executable }}"
   changed_when: false
+  check_mode: false
   register: discovered_interactive_users_home_dirs
 
 - name: "MEDIUM | RHEL-10-400000 | PATCH | RHEL 10 must be configured so that the /etc/group file is owned by root."
@@ -1065,31 +1066,22 @@
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
-      failed_when: discovered_cron_dirs_perms.rc not in [ 0, 1 ]
+      failed_when: discovered_cron_dirs_perms.rc not in [ 0, 1, 2 ]
+      check_mode: false
       register: discovered_cron_dirs_perms
-
-    - name: "MEDIUM | RHEL-10-400230 | PATCH | RHEL 10 must be configured to prohibit modification of permissions for cron configuration files and directories from the operating system defaults."
-      when: discovered_cron_dirs_perms.stdout | length > 0
-      ansible.builtin.package:
-        name:
-          - cronie
-          - crontabs
-        state: absent
-
-    - name: "MEDIUM | RHEL-10-400230 | PATCH | RHEL 10 must be configured to prohibit modification of permissions for cron configuration files and directories from the operating system defaults."
-      when: discovered_cron_dirs_perms.stdout | length > 0
-      ansible.builtin.package:
-        name:
-          - cronie
-          - crontabs
-        state: present
 
     - name: "MEDIUM | RHEL-10-400230 | PATCH | RHEL 10 must be configured to prohibit modification of permissions for cron configuration files and directories from the operating system defaults." # noqa: command-instead-of-module
       when: discovered_cron_dirs_perms.stdout | length > 0
-      ansible.builtin.command: |
-        rpm --setugids cronie crontabs
-        rpm --setperms cronie crontabs
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - "{{ item }}"
+          - cronie
+          - crontabs
       changed_when: true
+      loop:
+        - --setugids
+        - --setperms
 
 - name: "MEDIUM | RHEL-10-400235 | PATCH | RHEL 10 must enforce mode 0740 or less permissive for local initialization files."
   when:
@@ -1106,8 +1098,9 @@
     - file_permissions
   block:
     - name: "MEDIUM | RHEL-10-400235 | AUDIT | RHEL 10 must enforce mode 0740 or less permissive for local initialization files."
-      ansible.builtin.command: find /home/ -name "\.*" -type f -perm /g+wx,o+wx
+      ansible.builtin.command: find /home -maxdepth 2 -type f -name ".*" -perm /7037
       changed_when: false
+      check_mode: false
       failed_when: discovered_local_init_files.rc not in [ 0, 1 ]
       register: discovered_local_init_files
 
@@ -1115,7 +1108,7 @@
       when: discovered_local_init_files.stdout | length > 0
       ansible.builtin.file:
         path: "{{ item }}"
-        mode: 'g-wx,o-rwx'
+        mode: 'u-s,g-wxs,o-rwxt'
       loop: "{{ discovered_local_init_files.stdout_lines }}"
 
 - name: "MEDIUM | RHEL-10-400240 | PATCH | RHEL 10 must enforce mode 0750 or less permissive for local interactive user home directories."
@@ -1210,7 +1203,7 @@
     - file_permissions
   ansible.builtin.file:
     path: /etc/gshadow
-    mode: 'u-x,go-wx'
+    mode: 'ugo-rwx'
 
 - name: "MEDIUM | RHEL-10-400260 | PATCH | RHEL 10 must enforce mode 0000 or less permissive for the /etc/gshadow- file to prevent unauthorized access."
   when:
@@ -1227,7 +1220,9 @@
     - file_permissions
   ansible.builtin.file:
     path: /etc/gshadow-
-    mode: 'u-x,go-wx'
+    mode: 'ugo-rwx'
+  register: discovered_gshadow_backup_mode
+  failed_when: discovered_gshadow_backup_mode.state not in [ 'file', 'absent' ]
 
 - name: "MEDIUM | RHEL-10-400265 | PATCH | RHEL 10 must enforce mode 0644 or less permissive for the /etc/passwd file to prevent unauthorized access."
   when:
@@ -1278,7 +1273,9 @@
     - file_permissions
   ansible.builtin.file:
     path: /etc/shadow-
-    mode: 'u-x,go-wx'
+    mode: 'ugo-rwx'
+  register: discovered_shadow_backup_mode
+  failed_when: discovered_shadow_backup_mode.state not in [ 'file', 'absent' ]
 
 - name: "MEDIUM | RHEL-10-400280 | PATCH | RHEL 10 must be configured so that a sticky bit is set on all public directories."
   when:
@@ -1344,8 +1341,13 @@
     - file_permissions
   block:
     - name: "MEDIUM | RHEL-10-400285 | AUDIT | RHEL 10 must be configured so that all local files and directories have a valid group owner."
-      ansible.builtin.command: find / -xdev -type f ! -group root
+      ansible.builtin.shell: |
+        set -o pipefail
+        df --local -P | awk 'NR != 1 {print $6}' | xargs -I '{}' find '{}' -xdev -nogroup
+      args:
+        executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
+      check_mode: false
       failed_when: discovered_local_files_group_owner.rc not in [ 0, 1 ]
       register: discovered_local_files_group_owner
 
@@ -1356,6 +1358,7 @@
       ansible.builtin.file:
         path: "{{ item }}"
         group: root
+        follow: false
       loop: "{{ discovered_local_files_group_owner.stdout_lines }}"
 
     - name: "MEDIUM | RHEL-10-400285 | WARN | RHEL 10 must be configured so that all local files and directories have a valid group owner."
@@ -1506,23 +1509,34 @@
   block:
     - name: "MEDIUM | RHEL-10-400310 | AUDIT | RHEL 10 must set the umask value to 077 for all local interactive user accounts."
       ansible.builtin.find:
-        paths: "{{ rhel10stig_home_filesystem }}/*/.[^.]*"
-        patterns: "umask"
-        recurse: true
+        paths: "{{ item }}"
+        patterns: '.*'
+        hidden: true
         file_type: file
-        contains: umask
+        excludes: '.bash_history'
+        contains: '(?i)^\s*umask\s+'
       changed_when: false
+      check_mode: false
       register: discovered_homedirs_umasks_set
+      loop: "{{ discovered_interactive_users_home_dirs.stdout_lines | unique }}"
 
-    - name: "MEDIUM | RHEL-10-400310 | PATCH | RHEL 10 must set the umask value to 077 for all local interactive user accounts."
-      when:
-        - discovered_homedirs_umasks_set is defined
-        - discovered_homedirs_umasks_set.stdout | length > 0
-      ansible.builtin.lineinfile:
+    - name: "MEDIUM | RHEL-10-400310 | PATCH | RHEL 10 must set the umask value to 077 for all local interactive user accounts. | Write a stricter three-digit umask in four-digit form"
+      ansible.builtin.replace:
         path: "{{ item.path }}"
-        regexp: umask \d\d\d
-        line: umask 077
-      loop: "{{ discovered_homedirs_umasks_set.files }}"
+        regexp: '(?i)^(\s*)umask\s+([1-7]77)\b'
+        replace: '\1umask 0\2'
+      loop: "{{ discovered_homedirs_umasks_set.results | map(attribute='files') | flatten }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: "MEDIUM | RHEL-10-400310 | PATCH | RHEL 10 must set the umask value to 077 for all local interactive user accounts. | Set a less restrictive umask to 0077"
+      ansible.builtin.replace:
+        path: "{{ item.path }}"
+        regexp: '(?i)^(\s*)umask\s+(?!0[0-7]77\b)[0-7]{1,4}\b'
+        replace: '\1umask 0077'
+      loop: "{{ discovered_homedirs_umasks_set.results | map(attribute='files') | flatten }}"
+      loop_control:
+        label: "{{ item.path }}"
 
 - name: "MEDIUM | RHEL-10-400315 | PATCH | RHEL 10 must define default permissions for the bash shell."
   when: rhel10stig_400315
@@ -1895,15 +1909,22 @@
     - V-281095
     - NIST800-53R4_CM-7
   block:
-    - name: "MEDIUM | RHEL-10-400500 | PATCH | RHEL 10 must prohibit local initialization files from executing world-writable programs."
-      ansible.builtin.command: find {{ rhel10stig_home_filesystem }} -perm -002 -type f -name ".[^.]*" -exec ls -ld {} \;
+    - name: "MEDIUM | RHEL-10-400500 | AUDIT | RHEL 10 must prohibit local initialization files from executing world-writable programs."
+      ansible.builtin.find:
+        paths: "{{ rhel10stig_home_filesystem }}"
+        recurse: true
+        hidden: true
+        file_type: file
+        use_regex: true
+        patterns: '^\.[^.].*$'
       changed_when: false
-      failed_when: discovered_local_init_files_world_writable.rc not in [ 0, 1 ]
+      check_mode: false
       register: discovered_local_init_files_world_writable
 
     - name: "MEDIUM | RHEL-10-400500 | PATCH | RHEL 10 must prohibit local initialization files from executing world-writable programs."
-      when: discovered_local_init_files_world_writable.stdout | length > 0
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         mode: 'g-wx,o-rwx'
-      loop: "{{ discovered_local_init_files_world_writable.stdout_lines }}"
+      loop: "{{ discovered_local_init_files_world_writable.files | selectattr('woth') | list }}"
+      loop_control:
+        label: "{{ item.path }}"

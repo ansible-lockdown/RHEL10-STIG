@@ -64,7 +64,6 @@
         mode: 'u-x,go-wx'
         owner: root
         group: root
-        validate: dconf update
       notify: Update dconf
 
 - name: "MEDIUM | RHEL-10-700030 | PATCH | RHEL 10 must prevent a user from overriding the banner-message-enable setting for the graphical user interface."
@@ -248,8 +247,7 @@
 - name: "MEDIUM | RHEL-10-700120 | PATCH | RHEL 10 must mount /boot with the nodev option."
   when:
     - rhel10stig_700120
-    - item.mount == '/boot'
-    - "'nodev' not in item.options"
+    - "'/boot' in (ansible_facts.mounts | map(attribute='mount'))"
   notify:
     - Reboot required
   tags:
@@ -260,93 +258,83 @@
     - SV-281232r1166648_rule
     - V-281232
     - NIST800-53R4_CM-7
-  ansible.posix.mount:
-    path: /boot
-    src: "{{ item.device }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }},nodev"
-    state: present
-  loop: "{{ ansible_facts['mounts'] }}"
-  loop_control:
-    label: "{{ item.device }}"
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^(\s*[^#\s]\S*\s+/boot\s+\S+\s+)(?!(?:\S*,)?nodev(?:,|\s|$))(\S+)(.*)$'
+    line: '\1\2,nodev\3'
+    backrefs: true
 
-- name: "MEDIUM | RHEL-10-700135 | PATCH | RHEL 10 must mount /dev/shm with the nodev option."
-  when:
-    - rhel10stig_700135
-    - item.mount == '/dev/shm'
-    - "'nodev' not in item.options"
-  notify:
-    - Systemd daemon reload
-    - Remount dev_shm
-  tags:
-    - RHEL-10-700135
-    - CAT2
-    - CCI-001764
-    - SRG-OS-000368-GPOS-00154
-    - SV-281235r1166657_rule
-    - V-281235
-    - NIST800-53R4_CM-7
-  ansible.posix.mount:
-    path: /dev/shm
-    src: "{{ item.device }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }},nodev"
-    state: present
-  loop: "{{ ansible_facts['mounts'] }}"
-  loop_control:
-    label: "{{ item.device }}"
-
-- name: "MEDIUM | RHEL-10-700140 | PATCH | RHEL 10 must mount /dev/shm with the noexec option."
-  when:
-    - rhel10stig_700140
-    - item.mount == '/dev/shm'
-    - "'noexec' not in item.options"
-  notify:
-    - Systemd daemon reload
-    - Remount dev_shm
-  tags:
-    - RHEL-10-700140
-    - CAT2
-    - CCI-001764
-    - SRG-OS-000368-GPOS-00154
-    - SV-281236r1166660_rule
-    - V-281236
-    - NIST800-53R4_CM-7
-  ansible.posix.mount:
-    path: /dev/shm
-    src: "{{ item.device }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }},noexec"
-    state: present
-  loop: "{{ ansible_facts['mounts'] }}"
-  loop_control:
-    label: "{{ item.device }}"
-
-- name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev option. | No /dev/shm mount"
-  when:
-    - rhel10stig_700135 or rhel10stig_700140 or rhel10stig_700145
-    - ansible_facts['mounts'] | selectattr('mount', 'equalto', '/dev/shm') | list | length == 0
+- name: "MEDIUM | RHEL-10-700135 | PATCH | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options."
+  when: rhel10stig_700135 or rhel10stig_700140 or rhel10stig_700145
   tags:
     - RHEL-10-700135
     - RHEL-10-700140
     - RHEL-10-700145
     - CAT2
-  vars:
-    warn_control_id: "MEDIUM | RHEL-10-700135"
+    - CCI-001764
+    - SRG-OS-000368-GPOS-00154
+    - SV-281235r1166657_rule
+    - SV-281236r1166660_rule
+    - SV-281237r1166663_rule
+    - V-281235
+    - V-281236
+    - V-281237
+    - NIST800-53R4_CM-7
   block:
-    - name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev option. | Warning"
-      ansible.builtin.debug:
-        msg: "Warning!! You have no /dev/shm mount - the /dev/shm mount option controls cannot be applied"
+    - name: "MEDIUM | RHEL-10-700135 | AUDIT | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | Check that /dev/shm is mounted"
+      ansible.builtin.command: findmnt -no TARGET /dev/shm
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: discovered_dev_shm_mounted
 
-    - name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev option. | Warning count"
-      ansible.builtin.import_tasks:
-        file: warning_facts.yml
+    - name: "MEDIUM | RHEL-10-700135 | AUDIT | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | Read the /etc/fstab options"
+      ansible.builtin.command: findmnt --fstab -no OPTIONS /dev/shm
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: discovered_dev_shm_fstab
+
+    - name: "MEDIUM | RHEL-10-700135 | AUDIT | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | Check that /etc/fstab exists"
+      ansible.builtin.stat:
+        path: /etc/fstab
+      register: discovered_fstab_file
+
+    - name: "MEDIUM | RHEL-10-700135 | PATCH | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options."
+      when:
+        - discovered_dev_shm_mounted.rc == 0
+        - discovered_fstab_file.stat.exists or not ansible_check_mode
+        - dev_shm_wanted | difference(dev_shm_current) | length > 0
+      vars:
+        dev_shm_wanted: "{{ (['nodev'] if rhel10stig_700135 else []) + (['noexec'] if rhel10stig_700140 else []) + (['nosuid'] if rhel10stig_700145 else []) }}"
+        dev_shm_current: "{{ discovered_dev_shm_fstab.stdout.split(',') if discovered_dev_shm_fstab.rc == 0 and discovered_dev_shm_fstab.stdout | length > 0 else ['defaults'] }}"
+      notify:
+        - Systemd daemon reload
+        - Remount dev_shm
+      ansible.posix.mount:
+        path: /dev/shm
+        src: tmpfs
+        fstype: tmpfs
+        opts: "{{ (dev_shm_current | reject('in', ['dev', 'suid', 'exec']) | list + dev_shm_wanted) | unique | join(',') }}"
+        state: present
+
+    - name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | No /dev/shm mount"
+      when: discovered_dev_shm_mounted.rc != 0
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-700135"
+      block:
+        - name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | Warning"
+          ansible.builtin.debug:
+            msg: "Warning!! You have no /dev/shm mount - the /dev/shm mount option controls cannot be applied"
+
+        - name: "MEDIUM | RHEL-10-700135 | WARN | RHEL 10 must mount /dev/shm with the nodev, noexec and nosuid options. | Warning count"
+          ansible.builtin.import_tasks:
+            file: warning_facts.yml
 
 - name: "MEDIUM | RHEL-10-700125 | PATCH | RHEL 10 must prevent files with the setuid and setgid bit set from being executed on the /boot directory. | BIOS based OS"
   when:
     - rhel10stig_700125
-    - item.mount == '/boot'
-    - "'nosuid' not in item.options"
+    - "'/boot' in (ansible_facts.mounts | map(attribute='mount'))"
   tags:
     - RHEL-10-700125
     - CAT2
@@ -356,15 +344,11 @@
     - V-281233
     - NIST800-53R4_CM-7
   notify: Reboot required
-  ansible.posix.mount:
-    path: '/boot'
-    src: "UUID={{ item.uuid }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }}{% if rhel10stig_700125 %},nodev{% endif %},nosuid"
-    state: present
-  loop: "{{ ansible_facts['mounts'] }}"
-  loop_control:
-    label: "{{ item.device }}"
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^(\s*[^#\s]\S*\s+/boot\s+\S+\s+)(?!(?:\S*,)?nosuid(?:,|\s|$))(\S+)(.*)$'
+    line: '\1\2,nosuid\3'
+    backrefs: true
 
 - name: "MEDIUM | RHEL-10-700130 | PATCH | RHEL 10 must prevent files with the setuid and setgid bit set from being executed on the /boot/efi directory. | UEFI based OS"
   when:
@@ -385,33 +369,7 @@
     path: '/boot/efi'
     src: "UUID={{ item.uuid }}"
     fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }},nosuid"
-    state: present
-  loop: "{{ ansible_facts['mounts'] }}"
-  loop_control:
-    label: "{{ item.device }}"
-
-- name: "MEDIUM | RHEL-10-700145 | PATCH | RHEL 10 must mount /dev/shm with the nosuid option."
-  when:
-    - rhel10stig_700145
-    - item.mount == '/dev/shm'
-    - "'nosuid' not in item.options"
-  notify:
-    - Systemd daemon reload
-    - Remount dev_shm
-  tags:
-    - RHEL-10-700145
-    - CAT2
-    - CCI-001764
-    - SRG-OS-000368-GPOS-00154
-    - SV-281237r1166663_rule
-    - V-281237
-    - NIST800-53R4_CM-7
-  ansible.posix.mount:
-    path: /dev/shm
-    src: "{{ item.device }}"
-    fstype: "{{ item.fstype }}"
-    opts: "{{ item.options }},nosuid"
+    opts: "{{ (item.options.split(',') + (['nodev'] if rhel10stig_700200 else []) + (['nosuid'] if rhel10stig_700130 else [])) | unique | join(',') }}"
     state: present
   loop: "{{ ansible_facts['mounts'] }}"
   loop_control:
@@ -685,7 +643,7 @@
   loop_control:
     label: "{{ item.device }}"
 
-- name: "MEDIUM | RHEL-10-700200 | AUDIT | RHEL 10 must prevent special devices on nonroot local partitions."
+- name: "MEDIUM | RHEL-10-700200 | PATCH | RHEL 10 must prevent special devices on nonroot local partitions."
   when: rhel10stig_700200
   tags:
     - RHEL-10-700200
@@ -696,24 +654,41 @@
     - V-281248
     - NIST800-53R4_CM-6
   block:
+    - name: "MEDIUM | RHEL-10-700200 | PATCH | RHEL 10 must prevent special devices on nonroot local partitions. | /boot/efi"
+      when:
+        - not rhel10stig_legacy_boot
+        - item.mount == '/boot/efi'
+        - "'nodev' not in item.options"
+      notify: Reboot required
+      ansible.posix.mount:
+        path: '/boot/efi'
+        src: "UUID={{ item.uuid }}"
+        fstype: "{{ item.fstype }}"
+        opts: "{{ (item.options.split(',') + (['nodev'] if rhel10stig_700200 else []) + (['nosuid'] if rhel10stig_700130 else [])) | unique | join(',') }}"
+        state: present
+      loop: "{{ ansible_facts['mounts'] }}"
+      loop_control:
+        label: "{{ item.device }}"
+
     - name: "MEDIUM | RHEL-10-700200 | AUDIT | RHEL 10 must prevent special devices on nonroot local partitions. | discover partition"
       ansible.builtin.shell: |
         set -o pipefail
-        mount | grep '^/dev\S* on /\S' | grep -Ev 'nodev|vfat' | awk -F" " '{print $3}'
+        mount | grep '^/dev\S* on /\S' | grep -v 'nodev' | awk -F" " '{print $3}'
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
+      check_mode: false
       failed_when: discovered_non_root_missing_nodev.rc not in [ 0, 1 ]
       register: discovered_non_root_missing_nodev
 
     - name: "MEDIUM | RHEL-10-700200 | WARN | RHEL 10 must prevent special devices on nonroot local partitions."
-      when: discovered_non_root_missing_nodev.stdout | length > 0
+      when: discovered_non_root_missing_nodev.stdout_lines | reject('equalto', '/boot/efi' if not rhel10stig_legacy_boot else '') | list | length > 0
       ansible.builtin.debug:
         msg: "Warning!! The following filesystems are missing the nodev option {{
-          discovered_non_root_missing_nodev.stdout_lines }}"
+          discovered_non_root_missing_nodev.stdout_lines | reject('equalto', '/boot/efi' if not rhel10stig_legacy_boot else '') | list }}"
 
     - name: "MEDIUM | RHEL-10-700200 | WARN | RHEL 10 must prevent special devices on nonroot local partitions."
-      when: discovered_non_root_missing_nodev.stdout | length > 0
+      when: discovered_non_root_missing_nodev.stdout_lines | reject('equalto', '/boot/efi' if not rhel10stig_legacy_boot else '') | list | length > 0
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:
@@ -903,11 +878,9 @@
     - name: "MEDIUM | RHEL-10-700520 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon does not allow Kerberos authentication. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
-        regexp: (?i)^(#?)KerberosAuthentication
-        replace: '#\1'
-      failed_when: discovered_kerberosauth_exists.rc not in [0, 257]
-      register: discovered_kerberosauth_exists
+        path: "{{ item.path }}"
+        regexp: (?i)^(#?)\s*(KerberosAuthentication.*)
+        replace: '#\2'
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700520 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon does not allow Kerberos authentication. | Exists"
@@ -935,11 +908,9 @@
     - name: "MEDIUM | RHEL-10-700530 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon does not allow rhosts authentication. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(IgnoreRhosts.*)
         replace: '#\2'
-      failed_when: discovered_ignorerhosts_exists.rc not in [0, 257]
-      register: discovered_ignorerhosts_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700530 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon does not allow rhosts authentication. | Exists"
@@ -1069,11 +1040,9 @@
     - name: "MEDIUM | RHEL-10-700570 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon displays the date and time of the last successful account login upon an SSH login. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(PrintLastLog.*)
         replace: '#\2'
-      failed_when: discovered_printlastlog_exists.rc not in [0, 257]
-      register: discovered_printlastlog_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700570 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon displays the date and time of the last successful account login upon an SSH login. | Exists"
@@ -1103,11 +1072,9 @@
     - name: "MEDIUM | RHEL-10-700580 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon prevents remote hosts from connecting to the proxy display. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(X11UseLocalhost.*)
         replace: '#\2'
-      failed_when: discovered_x11localhost_exists.rc not in [0, 257]
-      register: discovered_x11localhost_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700580 | PATCH | RHEL 10 must be configured so that the Secure Shell (SSH) daemon prevents remote hosts from connecting to the proxy display. | Exists"
@@ -1157,11 +1124,9 @@
     - name: "MEDIUM | RHEL-10-700600 | PATCH | RHEL 10 must be configured so that SSHD accepts public key authentication. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(PubkeyAuthentication.*)
         replace: '#\2'
-      failed_when: discovered_pubkey_exists.rc not in [0, 257]
-      register: discovered_pubkey_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700600 | PATCH | RHEL 10 must be configured so that SSHD accepts public key authentication. | Exists"
@@ -1174,7 +1139,7 @@
 - name: "MEDIUM | RHEL-10-700610 | PATCH | RHEL 10 must be configured so that SSHD does not allow blank passwords."
   when:
     - rhel10stig_700610
-    - rhel10stig_disruption_high
+    - rhel10stig_sshd_required
   tags:
     - RHEL-10-700610
     - CAT2
@@ -1183,11 +1148,25 @@
     - SV-281264r1184764_rule
     - V-281264
     - NIST800-53R4_IA-5
-  ansible.builtin.lineinfile:
-    path: /etc/login.defs
-    regexp: \s*ENCRYPT_METHOD
-    line: ENCRYPT_METHOD SHA512
-    backrefs: true
+    - ssh
+  notify: Restart sshd service
+  block:
+    - name: "MEDIUM | RHEL-10-700610 | PATCH | RHEL 10 must be configured so that SSHD does not allow blank passwords. | Remove"
+      when: "item.path != rhel10stig_sshd_config_file"
+      ansible.builtin.replace:
+        path: "{{ item.path }}"
+        regexp: (?i)^(#?)\s*(PermitEmptyPasswords.*)
+        replace: '#\2'
+      loop: "{{ prelim_sshd_config_files.files }}"
+
+    - name: "MEDIUM | RHEL-10-700610 | PATCH | RHEL 10 must be configured so that SSHD does not allow blank passwords. | Exists"
+      ansible.builtin.lineinfile:
+        path: "{{ rhel10stig_sshd_config_file }}"
+        regexp: (?i)^(#|)\s*PermitEmptyPasswords\s*(yes|no|true|false)
+        line: "PermitEmptyPasswords no"
+        create: true
+        mode: 'go-rwx'
+        validate: sshd -t -f %s
 
 - name: "MEDIUM | RHEL-10-700620 | PATCH | RHEL 10 must not permit direct logins to the root account using remote access via Secure Shell (SSH)."
   when:
@@ -1207,11 +1186,9 @@
     - name: "MEDIUM | RHEL-10-700620 | PATCH | RHEL 10 must not permit direct logins to the root account using remote access via Secure Shell (SSH). | Remove existing"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(PermitRootLogin.*)
         replace: '#\2'
-      failed_when: discovered_rootlogin_exists.rc not in [0, 257]
-      register: discovered_rootlogin_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     # The regexp matches the keyword and any value. Enumerating (yes|no|true|false) missed
@@ -1242,11 +1219,9 @@
     - name: "MEDIUM | RHEL-10-700630 | PATCH | RHEL 10 must not allow a noncertificate trusted host Secure Shell (SSH) login to the system. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(HostbasedAuthentication.*)
         replace: '#\2'
-      failed_when: discovered_hostbasedauth_exists.rc not in [0, 257]
-      register: discovered_hostbasedauth_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700630 | PATCH | RHEL 10 must not allow a noncertificate trusted host Secure Shell (SSH) login to the system. | Exists"
@@ -1278,11 +1253,9 @@
     - name: "MEDIUM | RHEL-10-700660 | PATCH | RHEL 10 must be configured so that all network connections associated with Secure Shell (SSH) traffic terminate after becoming unresponsive. | Remove"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(#?)\s*(ClientAliveCountMax.*)
         replace: '#\2'
-      failed_when: discovered_alivecount_exists.rc not in [0, 257]
-      register: discovered_alivecount_exists
       loop: "{{ prelim_sshd_config_files.files }}"
 
     - name: "MEDIUM | RHEL-10-700660 | PATCH | RHEL 10 must be configured so that all network connections associated with Secure Shell (SSH) traffic terminate after becoming unresponsive. | Exists"
@@ -1316,9 +1289,7 @@
     create: true
 
 - name: "MEDIUM | RHEL-10-700680 | PATCH | RHEL 10 must not have a shosts.equiv file on the system."
-  when:
-    - rhel10stig_700680
-    - "'bind' in ansible_facts['packages']"
+  when: rhel10stig_700680
   tags:
     - RHEL-10-700680
     - CAT2
@@ -1327,12 +1298,43 @@
     - SV-281271r1197244_rule
     - V-281271
     - NIST800-53R4_SC-8
-    - bind
-    - encryption
-  ansible.builtin.lineinfile:
-    path: /etc/named.conf
-    regexp: ^(#|)\s*include "/etc/crypto-policies/back-ends/bind.config"
-    line: 'include "/etc/crypto-policies/back-ends/bind.config";'
+    - files
+  block:
+    - name: "MEDIUM | RHEL-10-700680 | AUDIT | RHEL 10 must not have a shosts.equiv file on the system. | Find files"
+      ansible.builtin.find:
+        paths: /
+        patterns: shosts.equiv
+        recurse: true
+        hidden: true
+        file_type: any
+      register: discovered_shosts_equiv
+
+    - name: "MEDIUM | RHEL-10-700680 | PATCH | RHEL 10 must not have a shosts.equiv file on the system. | Remove files"
+      when:
+        - discovered_shosts_equiv.files | length > 0
+        - rhel10stig_disruption_high
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ discovered_shosts_equiv.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: "MEDIUM | RHEL-10-700680 | WARN | RHEL 10 must not have a shosts.equiv file on the system. | Warn if not removing files found"
+      when:
+        - discovered_shosts_equiv.files | length > 0
+        - not rhel10stig_disruption_high
+      ansible.builtin.debug:
+        msg: "Warning!! These files must be removed: {{ discovered_shosts_equiv.files | map(attribute='path') | list }}"
+
+    - name: "MEDIUM | RHEL-10-700680 | WARN | RHEL 10 must not have a shosts.equiv file on the system. | Set warning count"
+      when:
+        - discovered_shosts_equiv.files | length > 0
+        - not rhel10stig_disruption_high
+      ansible.builtin.import_tasks:
+        file: warning_facts.yml
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-700680"
 
 - name: "MEDIUM | RHEL-10-700690 | PATCH | RHEL 10 must not have any .shosts files on the system."
   when: rhel10stig_700690
@@ -1344,9 +1346,43 @@
     - SV-281272r1166768_rule
     - V-281272
     - NIST800-53R4_CM-6
-  ansible.builtin.package:
-    name: quagga
-    state: absent
+    - files
+  block:
+    - name: "MEDIUM | RHEL-10-700690 | AUDIT | RHEL 10 must not have any .shosts files on the system. | Find files"
+      ansible.builtin.find:
+        paths: /
+        patterns: .shosts
+        recurse: true
+        hidden: true
+        file_type: any
+      register: discovered_dot_shosts
+
+    - name: "MEDIUM | RHEL-10-700690 | PATCH | RHEL 10 must not have any .shosts files on the system. | Remove files"
+      when:
+        - discovered_dot_shosts.files | length > 0
+        - rhel10stig_disruption_high
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ discovered_dot_shosts.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: "MEDIUM | RHEL-10-700690 | WARN | RHEL 10 must not have any .shosts files on the system. | Warn if not removing files found"
+      when:
+        - discovered_dot_shosts.files | length > 0
+        - not rhel10stig_disruption_high
+      ansible.builtin.debug:
+        msg: "Warning!! These files must be removed: {{ discovered_dot_shosts.files | map(attribute='path') | list }}"
+
+    - name: "MEDIUM | RHEL-10-700690 | WARN | RHEL 10 must not have any .shosts files on the system. | Set warning count"
+      when:
+        - discovered_dot_shosts.files | length > 0
+        - not rhel10stig_disruption_high
+      ansible.builtin.import_tasks:
+        file: warning_facts.yml
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-700690"
 
 - name: "MEDIUM | RHEL-10-700700 | PATCH | RHEL 10 must prevent a user from overriding the disabling of the graphical user interface automount function."
   when:
@@ -1683,7 +1719,7 @@
     - V-281289
     - NIST800-53R4_CM-7
   vars:
-    blacklist: 'firewire-core'
+    blacklist: 'bluetooth'
     mod_value: 'false'
   notify: Reboot required
   ansible.builtin.template:
@@ -1824,23 +1860,24 @@
     - NIST800-53R4_CM-6
   notify: Restart sshd service
   block:
-    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
-      when: "item.path != rhel10stig_sshd_config_file"
+    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon. | Remove"
+      when: item.path != '/etc/ssh/sshd_config.d/49-stig-clientaliveinterval.conf'
       ansible.builtin.replace:
         path: "{{ item.path }}"
-        regexp: (?i)^ClientAliveInterval\s*([1-9]|[1-5][0-9]{1,2}|600)
-        replace: '#ClientAliveInterval \1'
-      failed_when: discovered_clientaliveinterval_exists.rc not in [0, 257]
-      register: discovered_clientaliveinterval_exists
+        regexp: (?i)^([ \t]*ClientAliveInterval\b.*)$
+        replace: '#\1'
       loop: "{{ prelim_sshd_config_files.files }}"
 
-    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon."
+    - name: "MEDIUM | RHEL-10-700930 | PATCH | RHEL 10 must be configured with a timeout interval for the Secure Shell (SSH) daemon. | Exists"
       ansible.builtin.lineinfile:
-        path: "{{ rhel10stig_sshd_config_file }}"
-        regexp: (?i)^ClientAliveInterval\s*([1-9]|[1-5][0-9]{1,2}|600)
+        path: /etc/ssh/sshd_config.d/49-stig-clientaliveinterval.conf
+        regexp: (?i)^(#?)\s*ClientAliveInterval\b.*
         line: ClientAliveInterval {{ rhel10stig_sshd_config_clientaliveinterval }}
         create: true
+        owner: root
+        group: root
         mode: 'go-rwx'
+        validate: sshd -t -f %s
 
 - name: "MEDIUM | RHEL-10-700940 | PATCH | RHEL 10 must not default to the graphical display manager unless approved."
   when:

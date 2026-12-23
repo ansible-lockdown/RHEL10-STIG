@@ -244,8 +244,22 @@
     - V-281103
     - NIST800-53R4_AU-4
     - auditd
-  ansible.builtin.set_fact:
-    update_audit_template: true
+  block:
+    - name: "MEDIUM | RHEL-10-500035 | PATCH | RHEL 10 must take appropriate action when a critical audit processing failure occurs."
+      ansible.builtin.set_fact:
+        update_audit_template: true
+
+    # augenrules keeps the last -f it reads, and the stock audit.rules sorts after 99_auditd.rules
+    - name: "MEDIUM | RHEL-10-500035 | PATCH | RHEL 10 must take appropriate action when a critical audit processing failure occurs. | Set -f 2 in the other rules files"
+      when: item.path != '/etc/audit/rules.d/99_auditd.rules'
+      ansible.builtin.replace:
+        path: "{{ item.path }}"
+        regexp: '^\s*-f\s+[01]\s*$'
+        replace: '-f 2'
+      loop: "{{ prelim_audit_rules.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      notify: Auditd checks
 
 - name: "MEDIUM | RHEL-10-500040 | PATCH | RHEL 10 must take action when allocated audit record storage volume reaches 75 percent of the audit record storage capacity."
   when:

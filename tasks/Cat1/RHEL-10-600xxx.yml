@@ -3,7 +3,6 @@
 - name: "HIGH | RHEL-10-600560 | PATCH | RHEL 10 must require users to provide a password for privilege escalation."
   when:
     - rhel10stig_600560
-    - rhel10stig_disruption_high
   tags:
     - RHEL-10-600560
     - CAT1
@@ -16,35 +15,57 @@
     - NIST800-53R4_IA-11
   block:
     - name: "HIGH | RHEL-10-600560 | AUDIT | RHEL 10 must require users to provide a password for privilege escalation."
-      ansible.builtin.find:
-        paths: prelim_sudoers_files.stdout_lines
-        patterns: "NOPASSWD"
-        recurse: true
+      ansible.builtin.command:
+        argv: "{{ ['grep', '-lE', '^[^#]*NOPASSWD'] + prelim_sudoers_files.stdout_lines }}"
       changed_when: false
-      failed_when: false
+      failed_when: discovered_sudoers_nopasswd_config.rc not in [0, 1]
+      check_mode: false
       register: discovered_sudoers_nopasswd_config
 
     - name: "HIGH | RHEL-10-600560 | PATCH | RHEL 10 must require users to provide a password for privilege escalation."
       when:
-        - discovered_sudoers_nopasswd_config.files | length > 0
+        - discovered_sudoers_nopasswd_config.stdout_lines | length > 0
         - rhel10stig_disruption_high
-      ansible.builtin.replace:
-        path: "{{ item }}"
-        regexp: '^((?!#|{% for name in rhel10stig_sudoers_exclude_nopasswd_list %}{{ name }}{% if not loop.last -%}|{%- endif -%}{% endfor %}).*)NOPASSWD(.*)'
-        replace: '\1PASSWD\2'
-        validate: '/usr/sbin/visudo -cf %s'
-      loop: "{{ discovered_sudoers_nopasswd_config.files }}"
+      block:
+        - name: "HIGH | RHEL-10-600560 | PATCH | RHEL 10 must require users to provide a password for privilege escalation. | Read files"
+          ansible.builtin.slurp:
+            src: "{{ item }}"
+          loop: "{{ discovered_sudoers_nopasswd_config.stdout_lines }}"
+          register: discovered_sudoers_nopasswd_content
+
+        - name: "HIGH | RHEL-10-600560 | PATCH | RHEL 10 must require users to provide a password for privilege escalation. | Set PASSWD"
+          vars:
+            nopasswd_excluded: "{{ rhel10stig_sudoers_exclude_nopasswd_list | map('regex_escape') | join('|') }}"
+          ansible.builtin.copy:
+            dest: "{{ item.item }}"
+            content: |-
+              {%- set ns = namespace(lines=[]) -%}
+              {%- for line in (item.content | b64decode).splitlines(True) -%}
+              {%- if line is not match('[ \t]*#') and (nopasswd_excluded | length == 0 or line is not match('[ \t]*(?:' ~ nopasswd_excluded ~ ')(?:[ \t]|$)')) -%}
+              {%- set ns.lines = ns.lines + [line | regex_replace('(?<!\\w)NOPASSWD(?=[ \t]*:)', 'PASSWD')] -%}
+              {%- else -%}
+              {%- set ns.lines = ns.lines + [line] -%}
+              {%- endif -%}
+              {%- endfor -%}
+              {{- ns.lines | join('') -}}
+            owner: root
+            group: root
+            mode: 'ug-wx,o-rwx'
+            validate: '/usr/sbin/visudo -cf %s'
+          loop: "{{ discovered_sudoers_nopasswd_content.results }}"
+          loop_control:
+            label: "{{ item.item }}"
 
     - name: "HIGH | RHEL-10-600560 | AUDIT | RHEL 10 must require users to provide a password for privilege escalation. | Warning message"
       when:
-        - discovered_sudoers_nopasswd_config.files | length > 0
+        - discovered_sudoers_nopasswd_config.stdout_lines | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.debug:
         msg: "Warning!! You have sudo commands that require NO Password Please Investigate"
 
     - name: "HIGH | RHEL-10-600560 | AUDIT | RHEL 10 must require users to provide a password for privilege escalation. | Add warning count"
       when:
-        - discovered_sudoers_nopasswd_config.files | length > 0
+        - discovered_sudoers_nopasswd_config.stdout_lines | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.import_tasks:
         file: warning_facts.yml

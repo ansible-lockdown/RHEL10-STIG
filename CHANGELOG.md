@@ -12,7 +12,128 @@
 
 - **Repo QA now lints with the versions in `.pre-commit-config.yaml`.** The Install linters step pinned `ansible-lint==26.4.0` while the pre-commit hook was at v26.11.1, so a pre-commit.ci autoupdate pull request that moved the hook passed Repo QA without running the new version. The step now reads the `ansible-lint` and `yamllint` revs from `.pre-commit-config.yaml` and fails when either is missing or is not a version tag, so a hook bump is linted by its own pull request. On this branch the QA checker reports the same findings under ansible-lint 26.11.1 as under 26.4.0
 
-## Based on STIG V1R2 - 2026 December - Remote syslog forwarder fix
+## Based on STIG V1R2 - 2026 December - Remote syslog forwarder fix, AIDE, password age, SSH empty passwords, /dev/shm and /boot/efi mount options, audit rules, file group and init file permissions, IPv6 warning, PAM hash and kdump, community issue fixes
+
+- **The password quality settings could be overridden, and RHEL-10-600220 changed them all.**
+  The role wrote every setting to one template in `/etc/security/pwquality.conf.d/`, but
+  libpwquality reads `/etc/security/pwquality.conf` last, so a value there, such as
+  `ocredit = 0` or `difok = 1`, won. Every control that rendered the template also rewrote the
+  other controls' settings, so RHEL-10-600220, which has no `rhel10stig_disruption_high` gate,
+  changed `difok` and `dictcheck` with disruption off. RHEL-10-600220 to RHEL-10-600320,
+  RHEL-10-600405 and RHEL-10-600485 now each set their own line in
+  `/etc/security/pwquality.conf`, and leave a value that is already as strict or stricter, such
+  as `minlen = 20` or `lcredit = -2`. With `ocredit = 0` in the main file, a 22-character
+  password without a special character is now rejected for that reason; with disruption off,
+  the file is unchanged. The template is removed; a host that already has
+  `pwquality.conf.d/stig_passwd.conf` keeps it, and the main file overrides it
+  (addresses ansible-lockdown/RHEL10-STIG#89, ansible-lockdown/RHEL10-STIG#90 and
+  ansible-lockdown/RHEL10-STIG#91; thank you @karlg100)
+
+- **RHEL-10-600460 stopped the play when two accounts had an empty password, and its warning
+  never ran.** The discovery exited with the number of accounts it found, and any number above
+  1 failed the task; it also ran only under the `passwords` tag. The block required
+  `rhel10stig_disruption_high`, which its warning tasks exclude. The discovery now reads
+  `/etc/shadow` with `getent` inside the control, and the gate is on the lock task only. Two
+  planted accounts are now locked, or listed in a warning with disruption off
+  (addresses ansible-lockdown/RHEL10-STIG#49; thank you @karlg100)
+
+- **RHEL-10-600470 compared user names instead of group IDs.** It read `getent passwd` and
+  field 1. It now reads the local group database and warns about any GID shared by more than
+  one group, naming the groups: a planted GID 28761 shared by two groups is reported
+  (addresses ansible-lockdown/RHEL10-STIG#61; thank you @karlg100)
+
+- **RHEL-10-600620 and RHEL-10-600630 never matched the `pam_pwquality.so` line.** The pattern
+  had no whitespace between the control field and the module. The stock `requisite` line now
+  becomes `required`, as in the check text, keeping its arguments
+  (addresses ansible-lockdown/RHEL10-STIG#64; thank you @karlg100)
+
+- **RHEL-10-600160 changed `INACTIVE` only when it was `-1`.** The check text also fails a value
+  above 35 or a missing line. The control now sets `INACTIVE=35` in `/etc/default/useradd`
+  unless the value is already between 0 and 35; a planted 90 became 35
+  (addresses ansible-lockdown/RHEL10-STIG#66; thank you @karlg100)
+
+- **Root SSH login stayed enabled on an installer-built host, and the play reported `ok`.** The
+  tasks that comment out a directive in the other SSH drop-ins passed the whole `find` result as
+  the path, so `replace` got a path that does not exist and returned rc 257, which their
+  `failed_when` accepted. The same pattern sat in RHEL-10-700520, 700530, 700570, 700580, 700600,
+  700620, 700630, 700640, 700650 and 700660. Those now use `item.path` and drop the rc check. A
+  planted `01-permitrootlogin.conf` with `PermitRootLogin yes` is now commented out, and `sshd -T`
+  reports `permitrootlogin no` (addresses ansible-lockdown/RHEL10-STIG#42; thank you @karlg100)
+
+- **RHEL-10-600560 never found a `NOPASSWD` rule.** It searched a literal string as a directory
+  for a file named `NOPASSWD`, and its warning ran only with `rhel10stig_disruption_high` on. It
+  now greps the sudoers files for an uncommented `NOPASSWD` and rewrites each file line by line,
+  leaving comments and the users in `rhel10stig_sudoers_exclude_nopasswd_list` as they are, and
+  `visudo` checks the file before it is saved. Its audit and warning run without
+  `rhel10stig_disruption_high`. A rule with two grants is fixed in one run (addresses
+  ansible-lockdown/RHEL10-STIG#41; thank you @karlg100)
+
+- **RHEL-10-700680 and RHEL-10-700690 never looked for `shosts.equiv` or `.shosts` files.** They
+  added the bind crypto-policies include and removed the `quagga` package. They now search the
+  whole tree, hidden directories included, and remove what they find when
+  `rhel10stig_disruption_high` is true, or warn when it is false. Planted
+  `/etc/ssh/shosts.equiv` and `/root/.shosts` files are now removed (addresses
+  ansible-lockdown/RHEL10-STIG#52; thank you @karlg100)
+
+- **RHEL-10-500035 and RHEL-10-900100 were on by default and set nothing.** The audit rules
+  template wrote `-f 2` and `-e 2` commented out. Both lines are now written, `-f 2` ahead of
+  `-e 2`, and the task also sets `-f 2` in the other rules files, since `augenrules` keeps the
+  last `-f` it reads. The compiled `audit.rules` went from `-f 1` to `-f 2` and `-e 2`, and the
+  paired audit passes both. A site that puts availability first sets `rhel10stig_500035` or
+  `rhel10stig_900100` to false (addresses ansible-lockdown/RHEL10-STIG#54; thank you @karlg100)
+
+- **RHEL-10-200648 could silently do nothing.** It used `lineinfile` with `backrefs: true`
+  against `/etc/rsyslog.conf`, and `backrefs` skips rather than appends when the pattern is
+  absent, so a host with no `cron.*` line was never given one. The control now writes
+  `/etc/rsyslog.d/99-cron-stig.conf`, which the fix text allows (addresses
+  ansible-lockdown/RHEL10-STIG#38; thank you @karlg100)
+
+- **RHEL-10-701280 wrote HTML comment markers into `sssd.conf`, and sssd would not start.** The
+  certmap block was wrapped in `<!-- ... -->`, which is not valid in SSSD's INI format, so
+  `sssctl config-check` returned 1 and the `Restart sssd` handler failed. The markers are now `#`
+  comments, and a block written with the old markers is converted in place. `sssctl
+  config-check` now returns 0 and sssd restarts (addresses ansible-lockdown/RHEL10-STIG#55;
+  thank you @karlg100)
+
+- **RHEL-10-600520 left `/etc/sudoers` alone when allowed to change it, and changed it when not.**
+  The task for the main sudoers file was gated on `not rhel10stig_disruption_high`, the reverse of
+  the task for `/etc/sudoers.d`. Both now run only when `rhel10stig_disruption_high` is true; a
+  planted `ALL ALL=(ALL) ALL` line is now commented out (addresses
+  ansible-lockdown/RHEL10-STIG#69; thank you @karlg100)
+
+- **RHEL-10-800060 counted only IPv4 nameservers.** The count matched an IPv4-shaped pattern, so
+  a host resolving through IPv6 servers was warned that it had fewer than two, and a repeated
+  address counted twice. The count now reads `resolv.conf` and counts distinct IPv4 and IPv6
+  `nameserver` addresses, ignoring comments and entries that are not addresses. With one IPv4
+  and two IPv6 servers the warning no longer fires
+  (addresses ansible-lockdown/RHEL10-STIG#71; thank you @karlg100)
+
+- **RHEL-10-200562 overwrote an existing USBGuard policy and never created a missing one.** It
+  generated a policy only when `usbguard list-rules` already returned rules. It now generates one
+  only when `/etc/usbguard/rules.conf` is absent or empty, and leaves an existing policy alone:
+  the stock empty file now gets a generated policy, and a planted policy kept its checksum
+  (addresses ansible-lockdown/RHEL10-STIG#67; thank you @karlg100)
+
+- **Changing the USBGuard audit backend started a daemon that was deliberately stopped.** The
+  `Restart usbguard` handler used `state: restarted`, which starts a stopped service, so
+  RHEL-10-200563 could switch on USB enforcement while RHEL-10-200561 was off. The handler now
+  restarts usbguard only when it is running. A stopped daemon stayed stopped, with
+  `AuditBackend=LinuxAudit` set (addresses ansible-lockdown/RHEL10-STIG#78; thank you @karlg100)
+
+- **RHEL-10-600650 edited `pam_pwquality` instead of setting SHA-512 for `pam_unix` in
+  `password-auth`.** Its pattern looked for `sha512` followed by a digit on the `pam_pwquality.so`
+  line, so the stock `pam_unix.so yescrypt` line was never changed. It now works as RHEL-10-600710
+  does for `system-auth`: it removes any other hashing algorithm and adds `sha512`. The line now
+  reads `pam_unix.so sha512 shadow nullok use_authtok` (addresses
+  ansible-lockdown/RHEL10-STIG#65; thank you @karlg100)
+
+- **The /boot controls undid each other's option before a reboot.** RHEL-10-700120 and
+  RHEL-10-700125 rebuilt the `/boot` entry from the live mount options, so each run dropped the
+  option the other had saved, and 700125 also added `nodev` on its own flag and rewrote the
+  source as a UUID. Each control now adds only its own option to the `/boot` line in
+  `/etc/fstab` and keeps the source, type and other fields, when `/boot` is a separate mount. A `defaults` entry became
+  `defaults,nodev,nosuid`, and a second run changed nothing (addresses
+  ansible-lockdown/RHEL10-STIG#28; thank you @karlg100)
 
 - **RHEL-10-200642 wrote a forwarder to the role's placeholder log server, and the forwarder never
   loaded.** With the rule on, the task wrote `/etc/rsyslog.d/99-forwarding.conf` targeting the
@@ -63,6 +184,244 @@
   bridge renders the same output from both. Comments in `defaults/main/audit.yml` that named
   `audit_conf_copy` and `audit_files_url`, which do not exist, now name `audit_conf_source`, and the
   example audit archive URL uses the `benchmark_` branch prefix
+
+- **AIDE never built its database, and its daily check never ran.** The AIDE template declared
+  `@define DBDIR` instead of `@@define DBDIR`, so `aide --config-check` rejected `/etc/aide.conf`
+  (`unexpected character: '@'`). RHEL-10-200630 initialized the database only when its package
+  task installed AIDE, which the preliminary tasks had already done. The scheduled check was a
+  crontab line in `/etc/cron.daily/aide`, which `run-parts` skips because it is not an executable
+  script. The template now uses `@@define`, RHEL-10-200630 notifies `Build aide` whenever the
+  database is missing, and `rhel10stig_aide_cron_file` defaults to `/etc/cron.d/aide`; the old
+  `/etc/cron.daily/aide` entry is removed. On Rocky 10 the old tasks left no database; the new
+  ones built `aide.db.gz`, the configuration passed `aide --config-check`, and a second run
+  changed nothing (addresses ansible-lockdown/RHEL10-STIG#34, ansible-lockdown/RHEL10-STIG#43 and ansible-lockdown/RHEL10-STIG#35; thank you @karlg100)
+
+- **The password age controls skipped root, and RHEL-10-600270 changed no account at all.**
+  RHEL-10-600270 compared `user 0` strings with the interactive account list, so nothing matched,
+  and root was never on that list. RHEL-10-600110 dropped root from its discovery and skipped the
+  connecting user without saying so. RHEL-10-600270 now sets `rhel10stig_pass_min_days` for
+  interactive accounts and root. RHEL-10-600110 now covers root and blank, zero or excessive
+  maximums, still skips the connecting user but names it in a warning, and warns about accounts
+  whose password is already older than the maximum, since they must change it at the next login.
+  Its `passwd` task no longer takes its failure state from the discovery command. On Rocky 10 the
+  old tasks left root at 0 and 99999 days; the new ones set root and an interactive account to 1
+  and 60 days (addresses ansible-lockdown/RHEL10-STIG#48 and ansible-lockdown/RHEL10-STIG#39, thank you @karlg100; and
+  ansible-lockdown/RHEL10-STIG#83 and ansible-lockdown/RHEL10-STIG#87)
+
+- **RHEL-10-700610 changed `ENCRYPT_METHOD` instead of disabling empty SSH passwords.** The task
+  now comments out `PermitEmptyPasswords` in the SSH drop-ins and sets `PermitEmptyPasswords no`
+  in `sshd_config`, like the other SSH controls. `ENCRYPT_METHOD` stays with RHEL-10-600740. With
+  `PermitEmptyPasswords yes` in a drop-in, `sshd -T` reported `yes` after the old task and `no`
+  after the new one (addresses ansible-lockdown/RHEL10-STIG#53; thank you @karlg100)
+
+- **RHEL-10-700860 disabled the FireWire module instead of Bluetooth.** It now writes
+  `/etc/modprobe.d/bluetooth.conf` with `install bluetooth /bin/false` and `blacklist bluetooth`
+  (addresses ansible-lockdown/RHEL10-STIG#82)
+
+- **RHEL-10-600700 never set hashing rounds in `system-auth`.** It edited `password-auth`, which
+  RHEL-10-600720 covers, with a pattern that could not match. It now adds `sha512 rounds=` to the
+  `pam_unix.so` password line of `system-auth`, the same way RHEL-10-600720 does for
+  `password-auth` (addresses ansible-lockdown/RHEL10-STIG#81)
+
+- **The /dev/shm controls never ran.** Ansible's mount facts skip any device that does not start
+  with `/`, so tmpfs `/dev/shm` was never found and the role reported that the host had no
+  `/dev/shm`. RHEL-10-700135, RHEL-10-700140 and RHEL-10-700145 are now one task that reads
+  `/dev/shm` with `findmnt` and writes the selected options in one `/etc/fstab` entry, keeping
+  options such as `size=` and replacing `exec`, `dev` or `suid`. On Rocky 10 it wrote
+  `defaults,nodev,noexec,nosuid` and a second run changed nothing (addresses ansible-lockdown/RHEL10-STIG#86 and ansible-lockdown/RHEL10-STIG#46;
+  thank you @karlg100)
+
+- **RHEL-10-700200 never reported or fixed `/boot/efi`.** Its discovery skipped vfat, and RHEL
+  mounts `/boot/efi` without `nodev`. The discovery now includes vfat, and a new task adds
+  `nodev` to `/boot/efi` in `/etc/fstab`. It builds the options with the same expression as
+  RHEL-10-700130, so before the reboot the two tasks write the same line instead of undoing each
+  other's option (addresses ansible-lockdown/RHEL10-STIG#84)
+
+- **The audit rules for privileged commands did not match the fix text.** The template wrote a
+  `-F arch=b32` and a `-F arch=b64` copy of each rule; the fix text gives one rule without `-F
+  arch`, and the DISA SCAP content accepts only that form. The rules for 28 controls
+  from RHEL-10-500320 to RHEL-10-500650 now follow the fix text, and RHEL-10-500690 uses
+  `-F path=/etc/sudoers.d`, the form the SCAP content checks, instead of `-F dir=/etc/sudoers.d/`.
+  RHEL-10-500450, RHEL-10-500490 and RHEL-10-500610 are unchanged. The SCAP content's patterns
+  matched none of these 29 controls in the old rendered rules and all 29 in the new ones, and SCC
+  5.16 passed all 29 on a Rocky 10.3 host converged with this branch (addresses ansible-lockdown/RHEL10-STIG#85)
+
+- **RHEL-10-400285 regrouped files that had a valid group and missed directories without one.**
+  It changed every file not owned by group `root`, which also cleared setuid and setgid bits.
+  It now finds files and directories with no valid group on each local file system, as the check
+  text does, and does not follow symbolic links. A setgid file owned by group `mail` kept its
+  group and mode, and an orphaned directory was fixed (addresses ansible-lockdown/RHEL10-STIG#40; thank you @karlg100)
+
+- **RHEL-10-400235 left initialization files readable by other users.** It looked only for group
+  or other write and execute, so the usual 0644 files were never changed. It now finds any bit
+  beyond 0740, including setuid, setgid and sticky, at the depth the check text uses (addresses
+  ansible-lockdown/RHEL10-STIG#80)
+
+- **The role gave no sign that IPv6 controls were off on a host using IPv6.** The IPv6 controls
+  still run only when `rhel10stig_system_uses_ipv6` is true; the role now warns when IPv6 is
+  enabled and the setting is false. RHEL-10-800220 now honors the setting like the other six
+  (addresses ansible-lockdown/RHEL10-STIG#77; thank you @karlg100)
+
+- **Check mode always predicted an audit rules change.** The syscall list is read with `shell`,
+  which check mode skipped, so the template rendered every syscall rule with an empty `-S` list.
+  The read now runs in check mode too, as do the account and file reads for RHEL-10-400235,
+  RHEL-10-400285, RHEL-10-600110, RHEL-10-600270 and RHEL-10-700200, so a check run reports the
+  same warnings as a real run (addresses ansible-lockdown/RHEL10-STIG#88)
+
+- **`system-auth` kept `yescrypt`, and RHEL-10-600710 undid RHEL-10-600700 on every run.**
+  RHEL-10-600710 only matched a `pam_unix.so` password line that already carried `sha512`, and then
+  added a space before it each time. Once RHEL-10-600700 wrote `sha512 rounds=` into `system-auth`,
+  the two tasks changed the same line on every run. RHEL-10-600710 now removes any other hashing
+  algorithm from that line and adds `sha512` only when it is missing, as the fix text asks. On Rocky
+  10 the line now reads `pam_unix.so shadow use_authtok sha512 rounds=100000`, and a second run
+  changed nothing
+
+- **RHEL-10-701200 never stopped kdump.** It masked `kdump.service` but stopped it only when a
+  package named `kdump` was installed; on RHEL 10 the service ships in `kdump-utils`, so it stayed
+  active until the next boot. It now stops the service when `kdump-utils` is installed. On a Rocky
+  10.3 host converged with this branch, kdump is masked and inactive
+
+- **RHEL-10-300030, 300040, 300050, 300060 and 300090 never ran the crypto-policy repair, and the
+  repair would have added `fips=1` to the kernel command line.** Their tasks used `set_fact`, which
+  never reports a change, so the `Install crypto policies` handlers they notify never ran and a
+  mismatched policy stayed. They now report a change. Those handlers included `Set FIPS mode`, which
+  ran `grubby --update-kernel=ALL --args="fips=1"` on every host that is not a container; RHEL 10
+  does not support switching to FIPS mode after installation (RHEL-10-000500 fix text), so the
+  handler is removed, and a host installed without FIPS is still reported by RHEL-10-000500 and
+  RHEL-10-300010. On a Rocky 10.3 host installed with FIPS and planted with the `DEFAULT` policy,
+  the controls restored `FIPS`, the host rebooted with its kernel command line and boot entries
+  unchanged, and a second run changed nothing. SCC 5.16 moved RHEL-10-300010, 300030, 300040, 300050
+  and 300060 from fail to pass (300090 is not checked in its content), with no other result changed
+  (addresses ansible-lockdown/RHEL10-STIG#45; thank you @karlg100)
+
+- **RHEL-10-700020 failed whenever the GNOME banner changed, and the banner never reached the login
+  screen.** Its `validate: dconf update` had no `%s`, so the task failed before writing, and check
+  mode hid it. Without it, `dconf update` then rejected the banner, which the template wrote with
+  real line breaks. The `validate` line is removed, and the template writes the banner with `\n`
+  escapes and single breaks between paragraphs. On Rocky 10.3, `dconf update` compiles the database,
+  `dconf read` returns the banner exactly as the check text shows it, and a second run changes
+  nothing (addresses ansible-lockdown/RHEL10-STIG#36; thank you @karlg100)
+
+- **RHEL-10-400230 reset the rpm package's own file modes, failed when both cron packages had
+  drifted, and moved an edited `/etc/crontab` aside.** The two `rpm` calls ran as one command line,
+  so `rpm` itself was treated as a package name; discovery failed on `rpm --verify` exit code 2; and
+  the remove-and-reinstall step renamed a locally edited `/etc/crontab` to `.rpmsave`. The task now
+  runs `rpm --setugids` and `rpm --setperms` for cronie and crontabs as separate commands, accepts
+  exit codes 0 to 2 from discovery, and no longer removes and reinstalls the packages. Cron modes
+  are restored, `/usr/bin/rpm` and the edited crontab are left as they were, and a second run
+  changes nothing (addresses ansible-lockdown/RHEL10-STIG#37; thank you @karlg100)
+
+- **RHEL-10-200643 left rsyslog network listeners active.** The main-file pattern never matched real
+  listener syntax, a single drop-in was skipped, and two or more drop-ins stopped the play with
+  `invalid group reference 3`. The task now comments out every active line that loads or starts a
+  TCP, UDP or RELP listener in `/etc/rsyslog.conf` and every file in `/etc/rsyslog.d`: legacy
+  `$ModLoad` and `...ServerRun` directives and `module(load=...)` and `input(type=...)` statements,
+  multi-line ones included. Forwarding actions and comments are kept. With legacy, single-line,
+  multi-line and `.frag` files planted, `rsyslogd -N1` passes, the audit passes, and a second run
+  changes nothing (addresses ansible-lockdown/RHEL10-STIG#44; thank you @karlg100)
+
+- **RHEL-10-400255, RHEL-10-400260 and RHEL-10-400275 left `/etc/gshadow`, `/etc/gshadow-` and
+  `/etc/shadow-` readable.** The tasks set `u-x,go-wx`, which keeps a 0644 file at 0644, and the
+  check requires mode 0. They now set `ugo-rwx`, as RHEL-10-400295 does, and the two backup-file
+  tasks no longer stop the play when `/etc/gshadow-` or `/etc/shadow-` is absent. Files planted at
+  0644 end at 0, and a second run changes nothing (addresses ansible-lockdown/RHEL10-STIG#47; thank
+  you @karlg100)
+
+- **RHEL-10-400310 never changed a user's umask.** `find` was given a shell glob as its path and
+  matched file names against `umask`, and the patch read a `stdout` that `find` does not return. The
+  task now searches each interactive home, one level deep, for dotfiles other than `.bash_history`
+  with an active `umask` line. It writes a stricter three-digit value in four-digit form (`277`
+  becomes `0277`) and rewrites any less restrictive value to `umask 0077`, the form SCC accepts,
+  keeping indentation, comments and the rest of the line. `umask 022`, `027`, `22` and `077` become
+  `umask 0077`, `177` and `777` become `0177` and `0777`, and comments are untouched. SCC 5.16 fails
+  `umask 077` and passes `umask 0077`. The discovery now also runs in check mode (addresses
+  ansible-lockdown/RHEL10-STIG#50; thank you @karlg100)
+
+- **RHEL-10-600510 broke sudo for every user.** The control cut `pam_succeed_if` out of the matching
+  line in `/etc/pam.d/sudo`, leaving `auth sufficient .so uid = 0 use_uid quiet`, so sudo stopped
+  with "unable to initialize PAM: Critical error", and it changed only one line per run. It now
+  removes every `pam_succeed_if` line, and also any line an earlier run left without a module name.
+  On a planted file, sudo works again and the audit passes (addresses
+  ansible-lockdown/RHEL10-STIG#51; thank you @karlg100)
+
+- **RHEL-10-701220 put `pam_cert_auth` in the `[sssd]` section, and sssd would not start.** `sssctl
+  config-check` rejects the option there, and the snippet was left 0644, so sssd refused to read it.
+  The control now removes the option from `[sssd]` and sets `pam_cert_auth = True` in `[pam]`.
+  RHEL-10-701220 and RHEL-10-701290 set owner root and `u-x,g-wx,o-rwx` and leave the group to the
+  sssd unit, which sets it at every start, so a run after an sssd restart changes nothing; sssd
+  starts and the config check returns 0 (addresses ansible-lockdown/RHEL10-STIG#56; thank you
+  @karlg100)
+
+- **RHEL-10-701230 stopped the play on its second run.** Once any `certificate_verification` line
+  existed, the `when` failed with a Jinja syntax error, and the loop used grep `file:line` records
+  as paths. The control now comments out active `certificate_verification` lines everywhere except
+  `/etc/sssd/conf.d/certificate_verification.conf`, and sets `ocsp_dgst=sha512` in `[sssd]` there. A
+  host with conflicting values is fixed, and runs 2 and 3 change nothing, even after an sssd restart
+  (addresses ansible-lockdown/RHEL10-STIG#57; thank you @karlg100)
+
+- **RHEL-10-701240 never warned about unencrypted private keys.** `find` was given the literal path
+  `/home/*/.ssh`, and the warning read `.stdout` from a looped register. The control now checks each
+  account's `.ssh` directory from `/etc/passwd`, finds files with a private-key header, and runs
+  `ssh-keygen -y -P ""` on each; the warning names every key that opens with an empty passphrase.
+  With one unencrypted and one encrypted key planted, only the unencrypted key is named (addresses
+  ansible-lockdown/RHEL10-STIG#58; thank you @karlg100)
+
+- **RHEL-10-701190 added `noexec` to the kernel command line instead of removing it, and never
+  checked a CPU that has NX.** `--args="noexec"` adds the argument, and the kernel argument check
+  ran only when `/proc/cpuinfo` lacked the nx flag. The role now checks the kernel arguments on
+  every host and runs `grubby --update-kernel=ALL --remove-args=noexec` when `noexec` is present; a
+  missing NX flag is its own warning, since it is a BIOS or UEFI setting. Both checks run in check
+  mode (addresses ansible-lockdown/RHEL10-STIG#59; thank you @karlg100)
+
+- **RHEL-10-800020 never found or corrected an interface in promiscuous mode.** The pattern
+  `^[0-9]*promisc` never matches `ip link` output, and the field it cut was not a device name. The
+  role now reads `ip -j link`, picks interfaces whose flags include PROMISC, and drops the
+  allowlisted ones (`rhel10stig_promisc_if`) before acting: it turns promiscuous mode off when
+  `rhel10stig_disruption_high` is true and warns otherwise. An allowlisted interface is neither
+  changed nor warned about, and a second run changes nothing (addresses
+  ansible-lockdown/RHEL10-STIG#60; thank you @karlg100)
+
+- **RHEL-10-500100 stopped the play when `/var/log/audit` was not its own mount.** It looked up an
+  exact mount point in the gathered facts and took the first match, which fails with "No first item,
+  sequence was empty". The role now reads free space with `df` on the audit log path, which reports
+  the file system that holds it, and the warning names both the path and the containing mount point
+  (addresses ansible-lockdown/RHEL10-STIG#62; thank you @karlg100)
+
+- **`ClientAliveInterval 0` in an sshd drop-in or the main file overrode the role's 600
+  (RHEL-10-700930).** sshd uses the first value it reads, and the pattern skipped 0. The role now
+  comments out every active `ClientAliveInterval` line in `/etc/ssh/sshd_config` and
+  `sshd_config.d`, whatever its value, and writes the setting to
+  `/etc/ssh/sshd_config.d/49-stig-clientaliveinterval.conf`, ahead of `50-redhat.conf` as the fix
+  text asks, checked with `sshd -t`. `sshd -T` reports 600 with a 0 in a drop-in or the main file,
+  and `ClientAliveCountMax` is unaffected (addresses ansible-lockdown/RHEL10-STIG#63; thank you
+  @karlg100)
+
+- **RHEL-10-700720 did not disable GDM automatic login in the `[daemon]` section.** Its
+  `insertafter: '[daemon]'` was read as a regex character class, so `AutomaticLoginEnable=false`
+  landed at the end of the file, under `[debug]` in the stock file, and an existing
+  `AutomaticLoginEnable=true` stayed. The task now uses `community.general.ini_file` to set the
+  value in `[daemon]`, keeps the file's mode, and runs only when `rhel10stig_gui` is true. The stock
+  file, `AutomaticLoginEnable=true` and `AutomaticLoginEnable = True` each end with the false value
+  in `[daemon]` (addresses ansible-lockdown/RHEL10-STIG#68; thank you @karlg100)
+
+- **RHEL-10-400500 failed whenever a world-writable local initialization file existed.** It passed
+  `ls -ld` output lines to the file module as paths. Discovery now uses `ansible.builtin.find` over
+  the home file system for dotfiles, and the task removes group write and execute and all other
+  access from each world-writable one. 0666 and 0777 dotfiles end at 0640 and 0740, `..dotdot`, 0644
+  dotfiles and other files are untouched, and the DISA check command then returns nothing (addresses
+  ansible-lockdown/RHEL10-STIG#70; thank you @karlg100)
+
+- **The audit variables file set the SSH log level to the auditd log format value.**
+  `lockdown_audit.yml.j2` wrote `rhel10stig_sshd_config_loglevel: ENRICHED` instead of the role's
+  setting. It now renders the variable like the other sshd lines: the default renders `VERBOSE`, and
+  an override of `INFO` renders `INFO` (addresses ansible-lockdown/RHEL10-STIG#73; thank you
+  @karlg100)
+
+- **Audit output collection failed in copy mode and hid a failed fetch.** Copy mode passed `flat`,
+  which the copy module does not have, and read the files on the controller, so the host failed;
+  fetch reported success even when the post-remediation file was missing. The tasks now
+  run as one block that fetches, or copies with `remote_src: true`, and a rescue that
+  prints a warning and counts it (addresses ansible-lockdown/RHEL10-STIG#72; thank you @karlg100)
 
 ## Based on STIG V1R2 - 2026 October - Community updates
 

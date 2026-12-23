@@ -50,7 +50,12 @@
     state: restarted
   listen: Restart chronyd
 
+- name: Read usbguard service state
+  ansible.builtin.service_facts:
+  listen: Restart usbguard
+
 - name: Restart usbguard
+  when: (ansible_facts.services['usbguard.service'] | default({})).state | default('') == 'running'
   ansible.builtin.systemd_service:
     name: usbguard
     state: restarted
@@ -87,12 +92,6 @@
   ansible.builtin.command: "update-crypto-policies --set {{ combined_crypto_policy_config }}"
   changed_when: true
   notify: Reboot required
-  listen: Install crypto policies
-
-- name: Set FIPS mode
-  when: not system_is_container
-  ansible.builtin.command: grubby --update-kernel=ALL --args="fips=1"
-  changed_when: true
   listen: Install crypto policies
 
 - name: Restart sssd

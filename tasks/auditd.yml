@@ -10,6 +10,7 @@
   args:
     executable: "{{ rhel10stig_shell_executable }}"
   changed_when: false
+  check_mode: false
   failed_when: discovered_auditd_syscalls.rc not in [ 0, 1 ]
   register: discovered_auditd_syscalls
 

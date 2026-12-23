@@ -17,17 +17,28 @@
     - auditd
   block:
     - name: "LOW | RHEL-10-500100 | AUDIT | RHEL 10 must allocate audit record storage capacity to store at least one week's worth of audit records."
+      ansible.builtin.command:
+        argv:
+          - df
+          - --output=avail,target
+          - -BM
+          - "{{ rhel10stig_audit_log_filesystem }}"
+      changed_when: false
+      check_mode: false
+      register: discovered_audit_log_df
+
+    - name: "LOW | RHEL-10-500100 | AUDIT | RHEL 10 must allocate audit record storage capacity to store at least one week's worth of audit records. | Space left"
       ansible.builtin.set_fact:
-        audit_filesystem_space_left: "{{ (audit_mount.size_available / 1024 / 1024) | int }}"
-      vars:
-        audit_mount: "{{ ansible_facts['mounts'] | selectattr('mount', 'equalto', rhel10stig_audit_log_filesystem) | list | first }}"
+        audit_filesystem_space_left: "{{ (discovered_audit_log_df.stdout_lines | last).split()[0] | regex_replace('M$', '') | int }}"
+        audit_filesystem_mount: "{{ (discovered_audit_log_df.stdout_lines | last).split(None, 1)[1] }}"
 
     - name: "LOW | RHEL-10-500100 | WARN | RHEL 10 must allocate audit record storage capacity to store at least one week's worth of audit records."
       ansible.builtin.debug:
         msg:
           - "WARNING!! Below is the path and size of the partition for the audit logs."
           - "Please make sure there is enough disk space for 1 week of logs"
-          - "Mount: {{ rhel10stig_audit_log_filesystem }}"
+          - "Path: {{ rhel10stig_audit_log_filesystem }}"
+          - "Mount: {{ audit_filesystem_mount }}"
           - "Logfile: {{ prelim_auditd_logfile_path.stdout }}"
           - "Disk Space remaining: {{ audit_filesystem_space_left }}MB"
 
