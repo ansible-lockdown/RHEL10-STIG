@@ -94,35 +94,47 @@
     - network
   block:
     - name: "MEDIUM | RHEL-10-800020 | AUDIT | RHEL 10 must enforce that network interfaces not be in promiscuous mode."
-      ansible.builtin.shell: |
-        set -o pipefail
-        ip link | grep -Ei '^[0-9]*promisc' | cut -d ':' -f2
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
+      ansible.builtin.command:
+        argv:
+          - ip
+          - -j
+          - link
+          - show
       changed_when: false
-      failed_when: false
-      register: discovered_ip_link_promisc
+      check_mode: false
+      register: discovered_ip_link_json
 
-    - name: "MEDIUM | RHEL-10-800020 | PATCH | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Set interface to promiscuous mode"
+    - name: "MEDIUM | RHEL-10-800020 | AUDIT | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Interfaces in promiscuous mode"
+      ansible.builtin.set_fact:
+        discovered_ip_link_promisc: "{{ discovered_ip_link_json.stdout | from_json | selectattr('flags', 'contains', 'PROMISC') | map(attribute='ifname') | reject('in', rhel10stig_promisc_if) | list }}"
+
+    - name: "MEDIUM | RHEL-10-800020 | PATCH | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Disable promiscuous mode"
       when:
-        - discovered_ip_link_promisc is defined and discovered_ip_link_promisc.stdout | length > 0
-        - "item not in rhel10stig_promisc_if"
+        - discovered_ip_link_promisc | length > 0
         - rhel10stig_disruption_high
-      ansible.builtin.command: ip link set dev {{ item }} promisc off
+      ansible.builtin.command:
+        argv:
+          - ip
+          - link
+          - set
+          - dev
+          - "{{ item }}"
+          - promisc
+          - "off"
       changed_when: true
-      loop: "{{ discovered_ip_link_promisc.stdout_lines }}"
+      loop: "{{ discovered_ip_link_promisc }}"
       notify: Restart NetworkManager
 
     - name: "MEDIUM | RHEL-10-800020 | WARN | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Alert Warning"
       when:
-        - discovered_ip_link_promisc is defined and discovered_ip_link_promisc.stdout | length > 0
+        - discovered_ip_link_promisc | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.debug:
-        msg: "Warning!! You have interfaces set to promiscuous mode {{ discovered_ip_link_promisc.stdout_lines }}"
+        msg: "Warning!! You have interfaces set to promiscuous mode {{ discovered_ip_link_promisc }}"
 
     - name: "MEDIUM | RHEL-10-800020 | WARN | RHEL 10 must enforce that network interfaces not be in promiscuous mode. | Include warning tasks"
       when:
-        - discovered_ip_link_promisc is defined and discovered_ip_link_promisc.stdout | length > 0
+        - discovered_ip_link_promisc | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.include_tasks:
         file: warning_facts.yml
@@ -203,23 +215,23 @@
     - network
     - dns
   block:
-    - name: "MEDIUM | RHEL-10-800060 | AUDIT | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Count number of name servers in resolv.conf"
-      ansible.builtin.shell: |
-        set -o pipefail
-        grep -Ei '^nameserver[[:space:]]+[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /etc/resolv.conf | wc -l
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
-      changed_when: false
+    - name: "MEDIUM | RHEL-10-800060 | AUDIT | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Read resolv.conf"
+      ansible.builtin.slurp:
+        src: /etc/resolv.conf
       failed_when: false
-      register: discovered_resolv_conf_nameservers_count
+      register: discovered_resolv_conf
+
+    - name: "MEDIUM | RHEL-10-800060 | AUDIT | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Count distinct name servers"
+      ansible.builtin.set_fact:
+        discovered_resolv_conf_nameservers_count: "{{ discovered_resolv_conf.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*nameserver[ \\t]+((?:[0-9]{1,3}\\.){3}[0-9]{1,3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*(?:%\\S+)?)[ \\t]*(?:[#;].*)?$') | map('lower') | unique | length }}"
 
     - name: "MEDIUM | RHEL-10-800060 | WARN | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Alert Warning"
-      when: discovered_resolv_conf_nameservers_count.stdout | int < 2
+      when: discovered_resolv_conf_nameservers_count | int < 2
       ansible.builtin.debug:
         msg: "Warning!! You have less than two name servers configured in resolv.conf"
 
     - name: "MEDIUM | RHEL-10-800060 | WARN | RHEL 10 must have at least two name servers configured for systems using Domain Name Server (DNS) resolution. | Include warning tasks"
-      when: discovered_resolv_conf_nameservers_count.stdout | int < 2
+      when: discovered_resolv_conf_nameservers_count | int < 2
       ansible.builtin.include_tasks:
         file: warning_facts.yml
       vars:
@@ -585,8 +597,44 @@
     owner: root
     group: root
 
+- name: "MEDIUM | RHEL-10-800220 | WARN | IPv6 is enabled but the IPv6 controls are off"
+  when:
+    - not rhel10stig_system_uses_ipv6
+    - rhel10stig_800220 or rhel10stig_800230 or rhel10stig_800240 or rhel10stig_800250 or rhel10stig_800260 or rhel10stig_800270 or rhel10stig_800280
+  tags:
+    - RHEL-10-800220
+    - RHEL-10-800230
+    - RHEL-10-800240
+    - RHEL-10-800250
+    - RHEL-10-800260
+    - RHEL-10-800270
+    - RHEL-10-800280
+    - CAT2
+  block:
+    - name: "MEDIUM | RHEL-10-800220 | AUDIT | IPv6 is enabled but the IPv6 controls are off | Read net.ipv6.conf.all.disable_ipv6"
+      ansible.builtin.command: sysctl -n net.ipv6.conf.all.disable_ipv6
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      register: discovered_ipv6_disabled
+
+    - name: "MEDIUM | RHEL-10-800220 | WARN | IPv6 is enabled but the IPv6 controls are off"
+      when: discovered_ipv6_disabled.stdout | trim == '0'
+      vars:
+        warn_control_id: "MEDIUM | RHEL-10-800220"
+      block:
+        - name: "MEDIUM | RHEL-10-800220 | WARN | IPv6 is enabled but the IPv6 controls are off | Warning"
+          ansible.builtin.debug:
+            msg: "Warning!! IPv6 is enabled on this host, but rhel10stig_system_uses_ipv6 is false, so RHEL-10-800220 to RHEL-10-800280 were not applied. Set rhel10stig_system_uses_ipv6: true to apply them, or disable IPv6."
+
+        - name: "MEDIUM | RHEL-10-800220 | WARN | IPv6 is enabled but the IPv6 controls are off | Warning count"
+          ansible.builtin.import_tasks:
+            file: warning_facts.yml
+
 - name: "MEDIUM | RHEL-10-800220 | PATCH | RHEL 10 must not accept router advertisements on all Internet Protocol version 6 (IPv6) interfaces."
-  when: rhel10stig_800220
+  when:
+    - rhel10stig_800220
+    - rhel10stig_system_uses_ipv6
   tags:
     - RHEL-10-800220
     - CAT2

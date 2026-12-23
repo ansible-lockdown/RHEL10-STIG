@@ -389,25 +389,30 @@
     - NIST800-53R4_IA-3
     - usbguard
   block:
-    - name: "MEDIUM | RHEL-10-200562 | AUDIT | RHEL 10 must block unauthorized peripherals before establishing a connection."
-      ansible.builtin.shell: |
-        set -o pipefail
-        usbguard list-rules | wc -l
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
-      changed_when: false
-      failed_when: discovered_usbguard_rules.rc not in [ 0, 1 ]
-      register: discovered_usbguard_rules
+    - name: "MEDIUM | RHEL-10-200562 | AUDIT | RHEL 10 must block unauthorized peripherals before establishing a connection. | Check policy file"
+      ansible.builtin.stat:
+        path: /etc/usbguard/rules.conf
+      register: discovered_usbguard_policy
 
-    - name: "MEDIUM | RHEL-10-200562 | PATCH | RHEL 10 must block unauthorized peripherals before establishing a connection."
-      when: discovered_usbguard_rules.stdout | int > 0
-      ansible.builtin.shell: |
-        set -o pipefail
-        usbguard generate-policy --no-hash > /etc/usbguard/rules.conf
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
-      changed_when: true
-      notify: Restart usbguard
+    - name: "MEDIUM | RHEL-10-200562 | PATCH | RHEL 10 must block unauthorized peripherals before establishing a connection. | Create policy"
+      when: not discovered_usbguard_policy.stat.exists or discovered_usbguard_policy.stat.size == 0
+      block:
+        - name: "MEDIUM | RHEL-10-200562 | AUDIT | RHEL 10 must block unauthorized peripherals before establishing a connection. | Generate policy"
+          ansible.builtin.command: usbguard generate-policy --no-hash
+          changed_when: false
+          register: discovered_usbguard_generated_policy
+
+        - name: "MEDIUM | RHEL-10-200562 | PATCH | RHEL 10 must block unauthorized peripherals before establishing a connection. | Write policy"
+          when:
+            - not ansible_check_mode
+            - discovered_usbguard_generated_policy.stdout | trim | length > 0
+          ansible.builtin.copy:
+            content: "{{ discovered_usbguard_generated_policy.stdout }}\n"
+            dest: /etc/usbguard/rules.conf
+            owner: root
+            group: root
+            mode: 'u-x,go-rwx'
+          notify: Restart usbguard
 
 - name: "MEDIUM | RHEL-10-200563 | PATCH | RHEL 10 must enable audit logging for the USBGuard daemon."
   when:
@@ -762,10 +767,24 @@
     - V-280977
     - NIST800-53R4_SI-6
     - aide
-  notify: Build aide
-  ansible.builtin.package:
-    name: aide
-    state: present
+  block:
+    - name: "MEDIUM | RHEL-10-200630 | PATCH | RHEL 10 must have the Advanced Intrusion Detection Environment (AIDE) package installed. | Install"
+      ansible.builtin.package:
+        name: aide
+        state: present
+      notify: Build aide
+
+    - name: "MEDIUM | RHEL-10-200630 | AUDIT | RHEL 10 must have the Advanced Intrusion Detection Environment (AIDE) package installed. | Check for the AIDE database"
+      ansible.builtin.stat:
+        path: "{{ rhel10stig_aide_db_file }}"
+      register: discovered_aide_db_present
+
+    - name: "MEDIUM | RHEL-10-200630 | PATCH | RHEL 10 must have the Advanced Intrusion Detection Environment (AIDE) package installed. | Initialize a missing AIDE database"
+      when: not discovered_aide_db_present.stat.exists
+      ansible.builtin.debug:
+        msg: "{{ rhel10stig_aide_db_file }} is missing; the Build aide handler initializes it."
+      changed_when: true
+      notify: Build aide
 
 - name: "MEDIUM | RHEL-10-200632 | PATCH | RHEL 10 must use a file integrity tool that is configured to use FIPS 140-3-approved cryptographic hashes for validating file contents and directories."
   when:
@@ -819,15 +838,25 @@
     - NIST800-53R4_CM-3
     - NIST800-53R4_SI-6
     - aide
-  ansible.builtin.cron:
-    cron_file: "{{ rhel10stig_aide_cron_file }}"
-    day: "{{ rhel10stig_aide_cron_day }}"
-    hour: "{{ rhel10stig_aide_cron_hour }}"
-    job: "{{ rhel10stig_aide_cron_job }}"
-    minute: "{{ rhel10stig_aide_cron_minute }}"
-    name: "{{ rhel10stig_aide_cron_name }}"
-    state: present
-    user: root
+  block:
+    - name: "MEDIUM | RHEL-10-200633 | PATCH | RHEL 10 must routinely check the baseline configuration for unauthorized changes and notify the system administrator when anomalies in the operation of any security functions are discovered. | Remove the entry from /etc/cron.daily"
+      when: rhel10stig_aide_cron_file != '/etc/cron.daily/aide'
+      ansible.builtin.cron:
+        cron_file: /etc/cron.daily/aide
+        name: "{{ rhel10stig_aide_cron_name }}"
+        user: root
+        state: absent
+
+    - name: "MEDIUM | RHEL-10-200633 | PATCH | RHEL 10 must routinely check the baseline configuration for unauthorized changes and notify the system administrator when anomalies in the operation of any security functions are discovered. | Schedule the check"
+      ansible.builtin.cron:
+        cron_file: "{{ rhel10stig_aide_cron_file }}"
+        day: "{{ rhel10stig_aide_cron_day }}"
+        hour: "{{ rhel10stig_aide_cron_hour }}"
+        job: "{{ rhel10stig_aide_cron_job }}"
+        minute: "{{ rhel10stig_aide_cron_minute }}"
+        name: "{{ rhel10stig_aide_cron_name }}"
+        state: present
+        user: root
 
 - name: "MEDIUM | RHEL-10-200634 | PATCH | RHEL 10 must be configured so that the file integrity tool verifies Access Control Lists (ACLs)."
   when:
@@ -990,26 +1019,50 @@
     - rsyslog
   notify: Restart rsyslog
   block:
-    - name: "MEDIUM | RHEL-10-200643 | AUDIT | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation."
+    - name: "MEDIUM | RHEL-10-200643 | AUDIT | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation. | Find drop-in files"
       ansible.builtin.find:
         paths: /etc/rsyslog.d/
+        file_type: file
+        hidden: true
       register: discovered_rsyslog_conf
 
-    - name: "MEDIUM | RHEL-10-200643 | PATCH | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation."
-      ansible.builtin.lineinfile:
-        path: /etc/rsyslog.conf
-        regex: ^(?!#)(InputTCPServerRun|UDPServerRun|RELPServerRun|imtcp|imudp|imrelp)(.*)
-        line: '#\1\2\3'
-        backrefs: true
+    - name: "MEDIUM | RHEL-10-200643 | AUDIT | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation. | Read configuration files"
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: "{{ ['/etc/rsyslog.conf'] + (discovered_rsyslog_conf.files | map(attribute='path') | sort) }}"
+      register: discovered_rsyslog_conf_content
 
-    - name: "MEDIUM | RHEL-10-200643 | PATCH | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation."
-      when: discovered_rsyslog_conf.matched > 1
-      ansible.builtin.lineinfile:
-        path: "{{ item.path }}"
-        regex: (?!#)(InputTCPServerRun|UDPServerRun|RELPServerRun|imtcp|imudp|imrelp)(.*)
-        line: '#\1\2\3'
-        backrefs: true
-      loop: "{{ discovered_rsyslog_conf.files }}"
+    - name: "MEDIUM | RHEL-10-200643 | PATCH | RHEL 10 must be configured so that the rsyslog daemon does not accept log messages from other servers unless the server is being used for log aggregation. | Comment out network listeners"
+      vars:
+        rsyslog_listener_lines:
+          - '[ \t]*\$ModLoad[ \t]+im(tcp|udp|relp)\b'
+          - '[ \t]*\$\w*(TCP|UDP|RELP)ServerRun\b'
+        rsyslog_listener_statements:
+          - '[ \t]*module[ \t]*\([^)]*\bload[ \t]*=[ \t]*"im(tcp|udp|relp)"'
+          - '[ \t]*input[ \t]*\([^)]*\btype[ \t]*=[ \t]*"im(tcp|udp|relp)"'
+      ansible.builtin.copy:
+        dest: "{{ item.item }}"
+        content: |-
+          {%- set ns = namespace(lines=[], open=false) -%}
+          {%- set file_lines = (item.content | b64decode).splitlines(True) -%}
+          {%- for line in file_lines -%}
+          {%- if ns.open -%}
+          {%- set ns.lines = ns.lines + ['#' ~ line] -%}
+          {%- set ns.open = ')' not in line -%}
+          {%- elif line is match(rsyslog_listener_lines | join('|'), ignorecase=true) -%}
+          {%- set ns.lines = ns.lines + ['#' ~ line] -%}
+          {%- elif (file_lines[loop.index0:] | join('')) is match(rsyslog_listener_statements | join('|'), ignorecase=true) -%}
+          {%- set ns.lines = ns.lines + ['#' ~ line] -%}
+          {%- set ns.open = ')' not in line -%}
+          {%- else -%}
+          {%- set ns.lines = ns.lines + [line] -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{- ns.lines | join('') -}}
+        mode: 'u-x,go-wx'
+      loop: "{{ discovered_rsyslog_conf_content.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
 # RHEL-10-200650 is required for RHEL-10-200644, RHEL-10-200645 and RHEL-10-200646
 - name: "MEDIUM | RHEL-10-200650 | PATCH | RHEL 10 must have the packages required for encrypting off-loaded audit logs installed."
@@ -1227,11 +1280,13 @@
     - rsyslog
   notify: Restart rsyslog
   ansible.builtin.lineinfile:
-    path: /etc/rsyslog.conf
-    regexp: 'cron\.\*(\s+)'
-    line: 'cron.*\1/var/log/cron'
-    backrefs: true
-    insertafter: "# Log cron stuff"
+    path: /etc/rsyslog.d/99-cron-stig.conf
+    regexp: ^cron\.\*
+    line: 'cron.*  /var/log/cron'
+    create: true
+    owner: root
+    group: root
+    mode: 'u-x,go-wx'
 
 - name: "MEDIUM | RHEL-10-200660 | PATCH | RHEL 10 must have the audit package installed."
   when: rhel10stig_200660

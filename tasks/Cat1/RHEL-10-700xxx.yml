@@ -17,11 +17,9 @@
     - name: "HIGH | RHEL-10-700640 | PATCH | RHEL 10 must not allow users to override Secure Shell (SSH) environment variables. | Replace with commented out line"
       when: "item.path != rhel10stig_sshd_config_file"
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)^(PermitUserEnvironment.*)
         replace: '#\1'
-      failed_when: discovered_sshd_userenv_exists.rc != 257
-      register: discovered_sshd_userenv_exists
       loop: "{{ prelim_sshd_config_files.files }}"
       notify: Restart sshd service
 
@@ -55,13 +53,11 @@
     - ssh
   block:
     - name: "HIGH | RHEL-10-700650 | PATCH | RHEL 10 must force a frequent session key renegotiation for Secure Shell (SSH) connections to the server. | Remove"
-      when: "item.path != rhel10stig_sshd_config_file"
+      when: item.path not in [rhel10stig_sshd_config_file, '/etc/ssh/sshd_config.d/49-stig-rekeylimit.conf']
       ansible.builtin.replace:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         regexp: (?i)(^RekeyLimit.*)
         replace: '#\1'
-      failed_when: discovered_rekey_exists.rc != 257
-      register: discovered_rekey_exists
       loop: "{{ prelim_sshd_config_files.files }}"
       notify: Restart sshd service
 
@@ -76,7 +72,9 @@
       notify: Restart sshd service
 
 - name: HIGH | RHEL-10-700720 | PATCH | RHEL 10 must not allow unattended or automatic logon via the graphical user interface.
-  when: rhel10stig_700720
+  when:
+    - rhel10stig_700720
+    - rhel10stig_gui
   tags:
     - RHEL-10-700720
     - CAT1
@@ -86,16 +84,14 @@
     - V-281275
     - NIST800-53R4_AC-3
     - gui
-  ansible.builtin.lineinfile:
+  community.general.ini_file:
     path: /etc/gdm/custom.conf
-    regexp: "{{ item.regexp }}"
-    line: "{{ item.line }}"
-    insertafter: "{{ item.after | default(omit) }}"
+    section: daemon
+    option: AutomaticLoginEnable
+    value: 'false'
+    no_extra_spaces: true
     create: true
     mode: 'go-wx'
-  loop:
-    - { regexp: "\\[daemon\\]", line: '[daemon]' }
-    - { regexp: "(?i)^AutomaticLoginEnable=false", line: AutomaticLoginEnable=false, after: '[daemon]' }
 
 - name: HIGH | RHEL-10-700950 | PATCH | The systemd Ctrl-Alt-Delete burst key sequence in RHEL 10 must be disabled
   when: rhel10stig_700950
