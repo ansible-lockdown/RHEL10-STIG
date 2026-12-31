@@ -431,33 +431,49 @@
     - NIST800-53R4_SI-16
   notify: Reboot required
   block:
-    - name: "MEDIUM | RHEL-10-701190 | AUDIT | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Capture default grub"
+    - name: "MEDIUM | RHEL-10-701190 | AUDIT | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Check the CPU NX flag"
       ansible.builtin.shell: |
         set -o pipefail
         grep ^flags /proc/cpuinfo | grep -Ev '([^[:alnum:]])(nx)([^[:alnum:]]|$)'
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
+      check_mode: false
       failed_when: discovered_cpuinfo_nx.rc not in [ 0, 1 ]
       register: discovered_cpuinfo_nx
 
-    - name: "MEDIUM | RHEL-10-701190 | AUDIT | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Capture existence"
-      when: discovered_cpuinfo_nx.stdout | length > 0
+    - name: "MEDIUM | RHEL-10-701190 | AUDIT | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Check kernel arguments for noexec"
       ansible.builtin.shell: |
         set -o pipefail
         grubby --info=ALL | grep args | grep -E '([^[:alnum:]])(noexec)([^[:alnum:]])'
       args:
         executable: "{{ rhel10stig_shell_executable }}"
       changed_when: false
+      check_mode: false
       failed_when: discovered_grubby_noexec.rc not in [ 0, 1 ]
       register: discovered_grubby_noexec
 
-    - name: "MEDIUM | RHEL-10-701190 | PATCH | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Set default"
-      when:
-        - discovered_grubby_noexec.stdout is defined
-        - discovered_grubby_noexec.stdout | length > 0
-      ansible.builtin.command: grubby --update-kernel=ALL --args="noexec"
+    - name: "MEDIUM | RHEL-10-701190 | PATCH | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | Remove noexec from kernel arguments"
+      when: discovered_grubby_noexec.stdout | length > 0
+      ansible.builtin.command:
+        argv:
+          - grubby
+          - --update-kernel=ALL
+          - --remove-args=noexec
       changed_when: true
+
+    - name: "MEDIUM | RHEL-10-701190 | WARN | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | NX flag missing"
+      when: discovered_cpuinfo_nx.stdout | length > 0
+      block:
+        - name: "MEDIUM | RHEL-10-701190 | WARN | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | NX flag missing | Alert Warning"
+          ansible.builtin.debug:
+            msg: "Warning!! The CPU does not report the NX flag. Enable NX (Execute Disable) in the BIOS or UEFI firmware settings."
+
+        - name: "MEDIUM | RHEL-10-701190 | WARN | RHEL 10 must implement nonexecutable data to protect its memory from unauthorized code execution. | NX flag missing | Include warning tasks"
+          ansible.builtin.include_tasks:
+            file: warning_facts.yml
+          vars:
+            warn_control_id: "MEDIUM | RHEL-10-701190"
 
 - name: "MEDIUM | RHEL-10-701200 | PATCH | RHEL 10 must disable the kdump service."
   when: rhel10stig_701200
@@ -473,7 +489,7 @@
   ansible.builtin.systemd:
     masked: true
     name: kdump.service
-    state: "{{ omit if 'kdump' not in ansible_facts['packages'] else 'stopped' }}"
+    state: "{{ omit if 'kdump-utils' not in ansible_facts['packages'] else 'stopped' }}"
 
 - name: "MEDIUM | RHEL-10-701210 | PATCH | RHEL 10 must disable file system automount function unless required."
   when:
@@ -515,16 +531,27 @@
     - SV-281324r1167122_rule
     - V-281324
     - NIST800-53R4_IA-5
-  community.general.ini_file:
-    path: /etc/sssd/conf.d/stig.conf
-    option: pam_cert_auth
-    section: 'sssd'
-    value: true
-    create: true
-    mode: 'u-x,go-wx'
-    owner: root
-    group: root
-  notify: Restart sssd
+  block:
+    - name: "MEDIUM | RHEL-10-701220 | PATCH | RHEL 10 must enable certificate-based smart card authentication. | Remove pam_cert_auth from the sssd section"
+      community.general.ini_file:
+        path: /etc/sssd/conf.d/stig.conf
+        section: sssd
+        option: pam_cert_auth
+        state: absent
+        owner: root
+        mode: 'u-x,g-wx,o-rwx'
+      notify: Restart sssd
+
+    - name: "MEDIUM | RHEL-10-701220 | PATCH | RHEL 10 must enable certificate-based smart card authentication. | Set pam_cert_auth in the pam section"
+      community.general.ini_file:
+        path: /etc/sssd/conf.d/stig.conf
+        section: pam
+        option: pam_cert_auth
+        value: 'True'
+        create: true
+        owner: root
+        mode: 'u-x,g-wx,o-rwx'
+      notify: Restart sssd
 
 - name: "MEDIUM | RHEL-10-701230 | PATCH | RHEL 10 must implement certificate status checking for multifactor authentication."
   when:
@@ -543,40 +570,35 @@
     - SV-281325r1184772_rule
     - V-281325
     - NIST800-53R4_IA-2
-  notify: Restart sssd
   block:
-    - name: "MEDIUM | RHEL-10-701230 | AUDIT | RHEL 10 must implement certificate status checking for multifactor authentication. | Capture existence"
-      ansible.builtin.shell: |
-        set -o pipefail
-        grep certificate_verification /etc/sssd/sssd.conf /etc/sssd/conf.d/*.conf | grep -v "^#"
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
+    - name: "MEDIUM | RHEL-10-701230 | AUDIT | RHEL 10 must implement certificate status checking for multifactor authentication. | Discover sssd conf.d files"
+      ansible.builtin.find:
+        paths: /etc/sssd/conf.d
+        patterns: '*.conf'
+        file_type: file
       changed_when: false
-      failed_when: discovered_sssd_cert_verification_files.rc not in [ 0, 1, 2 ]
+      check_mode: false
       register: discovered_sssd_cert_verification_files
 
-    - name: "MEDIUM | RHEL-10-701230 | PATCH | RHEL 10 must implement certificate status checking for multifactor authentication. | Add if missing"
-      when:
-        - discovered_sssd_cert_verification_files.stdout | length > 0
-        - "item not /etc/sssd/conf.d/certificate_verification.conf"
-      ansible.builtin.lineinfile:
+    - name: "MEDIUM | RHEL-10-701230 | PATCH | RHEL 10 must implement certificate status checking for multifactor authentication. | Comment out certificate_verification outside the canonical file"
+      when: item != '/etc/sssd/conf.d/certificate_verification.conf'
+      ansible.builtin.replace:
         path: "{{ item }}"
-        regexp: ^((#|)certificate_verification =.*)
-        line: '#\1'
-        backrefs: true
-      loop: "{{ discovered_sssd_cert_verification_files.stdout_lines }}"
+        regexp: '^([ \t]*certificate_verification[ \t]*=.*)$'
+        replace: '#\1'
+      loop: "{{ ['/etc/sssd/sssd.conf'] + (discovered_sssd_cert_verification_files.files | map(attribute='path') | sort) }}"
+      notify: Restart sssd
 
-    - name: "MEDIUM | RHEL-10-701230 | PATCH | RHEL 10 must implement certificate status checking for multifactor authentication. | Add if missing"
-      when: discovered_sssd_cert_verification_files.stdout | length == 0
+    - name: "MEDIUM | RHEL-10-701230 | PATCH | RHEL 10 must implement certificate status checking for multifactor authentication. | Set certificate_verification in the canonical file"
       community.general.ini_file:
         path: /etc/sssd/conf.d/certificate_verification.conf
-        section: 'sssd'
-        value: 'ocsp_dgst=sha512'
+        section: sssd
         option: certificate_verification
-        group: root
+        value: 'ocsp_dgst=sha512'
         owner: root
-        mode: 'u-x,go-rwx'
+        mode: 'u-x,g-wx,o-rwx'
         create: true
+      notify: Restart sssd
 
 - name: "MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key."
   when: rhel10stig_701240
@@ -589,25 +611,48 @@
     - V-281326
     - NIST800-53R4_IA-2
   block:
-    - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key.
+    - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key. | Discover account .ssh directories
+      ansible.builtin.stat:
+        path: "{{ item }}/.ssh"
+      changed_when: false
+      check_mode: false
+      loop: "{{ prelim_captured_passwd_data | map(attribute='dir') | map('regex_replace', '/+$', '') | unique | list }}"
+      register: discovered_ssh_user_dirs
+
+    - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key. | Discover private key files
+      when: discovered_ssh_user_dirs.results | selectattr('stat.isdir', 'defined') | selectattr('stat.isdir') | list | length > 0
       ansible.builtin.find:
-        paths: /home/*/.ssh
-        patterns: .*(!?\..*)
+        paths: "{{ discovered_ssh_user_dirs.results | selectattr('stat.isdir', 'defined') | selectattr('stat.isdir') | map(attribute='stat.path') | list }}"
+        hidden: true
+        file_type: file
+        contains: '^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'
+      changed_when: false
+      check_mode: false
       register: discovered_private_ssh_keys
 
-    - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key.
-      ansible.builtin.command: ssh-keygen -y -P "" -f {{ item.path }}
+    - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key. | Check for an empty passphrase
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -y
+          - -P
+          - ''
+          - -f
+          - "{{ item }}"
       changed_when: false
       failed_when: false
-      loop: "{{ discovered_private_ssh_keys.files }}"
+      check_mode: false
+      loop: "{{ discovered_private_ssh_keys.files | default([]) | map(attribute='path') | sort }}"
       register: discovered_ssh_private_passwd_check
 
     - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key.
-      when: discovered_ssh_private_passwd_check.stdout is defined
+      when: discovered_ssh_private_passwd_check.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list | length > 0
       block:
         - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10 must, for PKI-based authentication, enforce authorized access to the corresponding private key.
           ansible.builtin.debug:
-            msg: "WARNING!! A user Private key found without a password"
+            msg:
+              - "WARNING!! These private keys open with an empty passphrase (unencrypted):"
+              - "{{ discovered_ssh_private_passwd_check.results | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
 
         - name: MEDIUM | RHEL-10-701240 | AUDIT | RHEL 10, for PKI-based authentication, must enforce authorized access to the corresponding private key.
           ansible.builtin.import_tasks:
@@ -720,11 +765,19 @@
     - SV-281330r1167140_rule
     - V-281330
     - NIST800-53R4_IA-5
-  ansible.builtin.blockinfile:
-    path: /etc/sssd/sssd.conf
-    block: "{{ rhel10stig_sssd_config_certmap }}"
-    marker: "<!-- {mark} Ansible-Lockdown RHEL10-STIG -->"
   notify: Restart sssd
+  block:
+    - name: "MEDIUM | RHEL-10-701280 | PATCH | RHEL 10 must map the authenticated identity to the user or group account for public key infrastructure (PKI)-based authentication. | Convert old markers"
+      ansible.builtin.replace:
+        path: /etc/sssd/sssd.conf
+        regexp: '^<!-- (BEGIN|END) Ansible-Lockdown RHEL10-STIG -->$'
+        replace: '# \1 Ansible-Lockdown RHEL10-STIG'
+
+    - name: "MEDIUM | RHEL-10-701280 | PATCH | RHEL 10 must map the authenticated identity to the user or group account for public key infrastructure (PKI)-based authentication. | Set certmap"
+      ansible.builtin.blockinfile:
+        path: /etc/sssd/sssd.conf
+        block: "{{ rhel10stig_sssd_config_certmap }}"
+        marker: "# {mark} Ansible-Lockdown RHEL10-STIG"
 
 - name: "MEDIUM | RHEL-10-701290 | PATCH | RHEL 10 must prohibit the use of cached authenticators after one day."
   when:
@@ -743,7 +796,6 @@
     option: offline_credentials_expiration
     section: pam
     value: '1'
-    mode: 'u-x,go-wx'
+    mode: 'u-x,g-wx,o-rwx'
     owner: root
-    group: root
     create: true

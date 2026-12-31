@@ -88,7 +88,7 @@ jobs:
           set -euo pipefail
           rev() {
             awk -v t="/$1" '/repo:/ {h = index($0, t) > 0} h && /rev:/ {print; exit}' .pre-commit-config.yaml \
-              | sed -nE 's/.*rev:[[:space:]]*"?v?([0-9][0-9.]*).*/\1/p'
+              | sed -nE 's/.*rev:[[:space:]]*"?v?([0-9]+(\.[0-9]+)+)"?([[:space:]]|$).*/\1/p'
           }
           AL=$(rev ansible-lint)
           YL=$(rev yamllint)

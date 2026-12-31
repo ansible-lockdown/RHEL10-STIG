@@ -8,19 +8,8 @@
   args:
     executable: "{{ rhel10stig_shell_executable }}"
   changed_when: false
+  check_mode: false
   register: discovered_interactive_users_accounts
-
-- name: PRELIM | Gather accounts with empty password fields
-  when: rhel10stig_600460
-  tags: passwords
-  ansible.builtin.shell: |
-    set -o pipefail
-    cat /etc/shadow | awk -F: '($2 == "" ) {j++;print $1; } END {exit j}'
-  args:
-    executable: "{{ rhel10stig_shell_executable }}"
-  changed_when: false
-  failed_when: discovered_empty_password_accounts.rc not in [ 0, 1 ]
-  register: discovered_empty_password_accounts
 
 - name: "MEDIUM | RHEL-10-600000 | PATCH | RHEL 10 must require a boot loader superuser password."
   when:
@@ -133,36 +122,42 @@
     - V-281170
     - NIST800-53R4_IA-5
   block:
-    - name: "MEDIUM | RHEL-10-600110 | AUDIT | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction."
-      ansible.builtin.command: "awk -F: '$1 !~ /^root$/ && $2 !~ /^[!*]/ && $5 > {{ rhel10stig_pass_max_days }} {print $1}' /etc/shadow"
+    - name: "MEDIUM | RHEL-10-600110 | AUDIT | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction. | Capture accounts, marking passwords older than the maximum"
+      ansible.builtin.command: >-
+        awk -F: -v max={{ rhel10stig_pass_max_days }}
+        '$2 !~ /^[!*]/ && ($5 == "" || $5 + 0 <= 0 || $5 + 0 > max) {print $1, (int(systime() / 86400) - $3 > max ? "old" : "ok")}'
+        /etc/shadow
       changed_when: false
+      check_mode: false
       failed_when: discovered_users_passwd_max.rc not in [ 0, 1 ]
       register: discovered_users_passwd_max
 
     - name: "MEDIUM | RHEL-10-600110 | PATCH | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction."
       when:
         - rhel10stig_disruption_high
-        - discovered_users_passwd_max is defined
-        - discovered_users_passwd_max.stdout | length > 0
-        - item != rhel10stig_playbook_user
-      ansible.builtin.command: "passwd -x {{ rhel10stig_pass_max_days }} {{ item }}"
+        - item.split()[0] != rhel10stig_playbook_user
+      ansible.builtin.command: "passwd -x {{ rhel10stig_pass_max_days }} {{ item.split()[0] }}"
       changed_when: true
-      failed_when: discovered_users_passwd_max.rc not in [ 0, 1 ]
       loop: "{{ discovered_users_passwd_max.stdout_lines }}"
+
+    - name: "MEDIUM | RHEL-10-600110 | WARN | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction. | Passwords already older than the maximum"
+      when:
+        - rhel10stig_disruption_high
+        - discovered_users_passwd_max.stdout_lines | select('search', ' old$') | list | length > 0
+      ansible.builtin.debug:
+        msg: "Warning!! These accounts must change their password at the next login, because their password is older than {{ rhel10stig_pass_max_days }} days: {{ discovered_users_passwd_max.stdout_lines | select('search', ' old$') | map('split') | map('first') | list }}"
 
     - name: "MEDIUM | RHEL-10-600110 | WARN | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction."
       when:
-        - not rhel10stig_disruption_high or (ansible_facts['user_id'] in discovered_interactive_users_accounts.stdout_lines)
-        - discovered_users_passwd_max is defined
         - discovered_users_passwd_max.stdout | length > 0
+        - not rhel10stig_disruption_high or rhel10stig_playbook_user in (discovered_users_passwd_max.stdout_lines | map('split') | map('first') | list)
       ansible.builtin.debug:
-        msg: "Warning!! The following users do not match maximum password life {{ discovered_users_passwd_max.stdout_lines }}"
+        msg: "Warning!! Not changed, set a maximum password age of {{ rhel10stig_pass_max_days }} days for: {{ (discovered_users_passwd_max.stdout_lines | map('split') | map('first') | list) if not rhel10stig_disruption_high else [rhel10stig_playbook_user] }}"
 
     - name: "MEDIUM | RHEL-10-600110 | WARN | RHEL 10 must, for user account passwords, have a 60-day maximum password lifetime restriction. | Warning Count"
       when:
-        - not rhel10stig_disruption_high
-        - discovered_users_passwd_max is defined
         - discovered_users_passwd_max.stdout | length > 0
+        - not rhel10stig_disruption_high or rhel10stig_playbook_user in (discovered_users_passwd_max.stdout_lines | map('split') | map('first') | list)
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:
@@ -302,24 +297,20 @@
     - V-281175
     - NIST800-53R4_NA
   block:
-    - name: "MEDIUM | RHEL-10-600160 | AUDIT | RHEL 10 must disable account identifiers (individuals, groups, roles, and devices) after 35 days of inactivity."
-      ansible.builtin.shell: |
-        set -o pipefail
-        grep -i inactive /etc/default/useradd | cut -f2 -d=
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
-      changed_when: false
-      failed_when: discovered_inactive_user_setting.rc not in [ 0, 1 ]
-      check_mode: false
-      register: discovered_inactive_user_setting
+    - name: "MEDIUM | RHEL-10-600160 | AUDIT | RHEL 10 must disable account identifiers (individuals, groups, roles, and devices) after 35 days of inactivity. | Read useradd defaults"
+      ansible.builtin.slurp:
+        src: /etc/default/useradd
+      failed_when: false
+      register: discovered_useradd_defaults
 
-    - name: "MEDIUM | RHEL-10-600160 | PATCH | RHEL 10 must disable account identifiers (individuals, groups, roles, and devices) after 35 days of inactivity."
-      when:
-        - discovered_inactive_user_setting is defined
-        - "'-1' in discovered_inactive_user_setting.stdout"
-        - "rhel10stig_user_inactive_days not in discovered_inactive_user_setting.stdout"
-      ansible.builtin.command: "useradd -D -f {{ rhel10stig_user_inactive_days }}"
-      changed_when: true
+    - name: "MEDIUM | RHEL-10-600160 | PATCH | RHEL 10 must disable account identifiers (individuals, groups, roles, and devices) after 35 days of inactivity. | Set INACTIVE"
+      vars:
+        discovered_inactive_value: "{{ (discovered_useradd_defaults.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*INACTIVE[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_inactive_value is match('^[0-9]+$') and discovered_inactive_value | int <= rhel10stig_user_inactive_days | int)
+      ansible.builtin.lineinfile:
+        path: /etc/default/useradd
+        regexp: '^\s*INACTIVE\s*='
+        line: "INACTIVE={{ rhel10stig_user_inactive_days }}"
 
 - name: "MEDIUM | RHEL-10-600170 | PATCH | RHEL 10 must be configured so that all local interactive user initialization file executable search path statements do not contain statements that will reference a working directory other than user home directories."
   when: rhel10stig_600170
@@ -459,21 +450,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600220 | PATCH | RHEL 10 must enforce that passwords be created with a minimum of 15 characters."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600220 | PATCH | RHEL 10 must enforce that passwords be created with a minimum of 15 characters. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_minlen
 
-    - name: "MEDIUM | RHEL-10-600220 | PATCH | RHEL 10 must enforce that passwords be created with a minimum of 15 characters."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600220 | PATCH | RHEL 10 must enforce that passwords be created with a minimum of 15 characters. | Set minlen"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_minlen.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*minlen[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= rhel10stig_pass_minlen | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*minlen\s*='
+        line: "minlen = {{ rhel10stig_pass_minlen }}"
 
 - name: "MEDIUM | RHEL-10-600230 | PATCH | RHEL 10 must enforce password complexity by requiring at least one special character to be used."
   when:
@@ -490,21 +480,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600230 | PATCH | RHEL 10 must enforce password complexity by requiring at least one special character to be used."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600230 | PATCH | RHEL 10 must enforce password complexity by requiring at least one special character to be used. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_ocredit
 
-    - name: "MEDIUM | RHEL-10-600230 | PATCH | RHEL 10 must enforce password complexity by requiring at least one special character to be used."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600230 | PATCH | RHEL 10 must enforce password complexity by requiring at least one special character to be used. | Set ocredit"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_ocredit.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*ocredit[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int <= rhel10stig_pwquality_ocredit | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*ocredit\s*='
+        line: "ocredit = {{ rhel10stig_pwquality_ocredit }}"
 
 - name: "MEDIUM | RHEL-10-600240 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one lowercase character be used."
   when:
@@ -521,21 +510,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600240 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one lowercase character be used."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600240 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one lowercase character be used. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_lcredit
 
-    - name: "MEDIUM | RHEL-10-600240 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one lowercase character be used."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600240 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one lowercase character be used. | Set lcredit"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_lcredit.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*lcredit[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int <= rhel10stig_pwquality_lcredit | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*lcredit\s*='
+        line: "lcredit = {{ rhel10stig_pwquality_lcredit }}"
 
 - name: "MEDIUM | RHEL-10-600250 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one uppercase character be used."
   when:
@@ -552,21 +540,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600250 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one uppercase character be used."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600250 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one uppercase character be used. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_ucredit
 
-    - name: "MEDIUM | RHEL-10-600250 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one uppercase character be used."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600250 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one uppercase character be used. | Set ucredit"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_ucredit.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*ucredit[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int <= rhel10stig_pwquality_ucredit | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*ucredit\s*='
+        line: "ucredit = {{ rhel10stig_pwquality_ucredit }}"
 
 - name: "MEDIUM | RHEL-10-600260 | PATCH | RHEL 10 must require the change of at least eight characters when passwords are changed."
   when:
@@ -583,21 +570,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600260 | PATCH | RHEL 10 must require the change of at least eight characters when passwords are changed."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600260 | PATCH | RHEL 10 must require the change of at least eight characters when passwords are changed. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_difok
 
-    - name: "MEDIUM | RHEL-10-600260 | PATCH | RHEL 10 must require the change of at least eight characters when passwords are changed."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600260 | PATCH | RHEL 10 must require the change of at least eight characters when passwords are changed. | Set difok"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_difok.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*difok[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= rhel10stig_pwquality_difok | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*difok\s*='
+        line: "difok = {{ rhel10stig_pwquality_difok }}"
 
 - name: "MEDIUM | RHEL-10-600270 | PATCH | RHEL 10 must enforce that passwords have a 24 hours/1 day minimum lifetime restriction in /etc/shadow."
   when: rhel10stig_600270
@@ -613,8 +599,9 @@
     - users
   block:
     - name: "MEDIUM | RHEL-10-600270 | AUDIT | RHEL 10 must enforce that passwords have a 24 hours/1 day minimum lifetime restriction in /etc/shadow. | Capture accts"
-      ansible.builtin.command: "awk -F: '$4 < 1 {printf \"%s %d\\n\", $1, $4}' /etc/shadow"
+      ansible.builtin.command: "awk -F: '$4 < 1 {print $1}' /etc/shadow"
       changed_when: false
+      check_mode: false
       failed_when: discovered_24hr_passwd_restrict.rc not in [ 0, 1 ]
       register: discovered_24hr_passwd_restrict
 
@@ -622,8 +609,8 @@
       when:
         - discovered_24hr_passwd_restrict.stdout | length > 0
         - rhel10stig_disruption_high
-        - item in discovered_interactive_users_accounts
-      ansible.builtin.command: "passwd -n 1 {{ item }}"
+        - item in (discovered_interactive_users_accounts.stdout_lines + ['root'])
+      ansible.builtin.command: "passwd -n {{ rhel10stig_pass_min_days }} {{ item }}"
       changed_when: true
       loop: "{{ discovered_24hr_passwd_restrict.stdout_lines }}"
 
@@ -659,21 +646,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600280 | PATCH | RHEL 10 must require the maximum number of repeating characters of the same character class to be limited to four when passwords are changed."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600280 | PATCH | RHEL 10 must require the maximum number of repeating characters of the same character class to be limited to four when passwords are changed. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_maxclassrepeat
 
-    - name: "MEDIUM | RHEL-10-600280 | PATCH | RHEL 10 must require the maximum number of repeating characters of the same character class to be limited to four when passwords are changed."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600280 | PATCH | RHEL 10 must require the maximum number of repeating characters of the same character class to be limited to four when passwords are changed. | Set maxclassrepeat"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_maxclassrepeat.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*maxclassrepeat[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= 1 and discovered_pwquality_value | int <= rhel10stig_pwquality_maxclassrepeat | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*maxclassrepeat\s*='
+        line: "maxclassrepeat = {{ rhel10stig_pwquality_maxclassrepeat }}"
 
 - name: "MEDIUM | RHEL-10-600290 | PATCH | RHEL 10 must require that the maximum number of repeating characters be limited to three when passwords are changed."
   when:
@@ -690,21 +676,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600290 | PATCH | RHEL 10 must require that the maximum number of repeating characters be limited to three when passwords are changed."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600290 | PATCH | RHEL 10 must require that the maximum number of repeating characters be limited to three when passwords are changed. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_maxrepeat
 
-    - name: "MEDIUM | RHEL-10-600290 | PATCH | RHEL 10 must require that the maximum number of repeating characters be limited to three when passwords are changed."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600290 | PATCH | RHEL 10 must require that the maximum number of repeating characters be limited to three when passwords are changed. | Set maxrepeat"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_maxrepeat.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*maxrepeat[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= 1 and discovered_pwquality_value | int <= rhel10stig_pwquality_maxrepeat | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*maxrepeat\s*='
+        line: "maxrepeat = {{ rhel10stig_pwquality_maxrepeat }}"
 
 - name: "MEDIUM | RHEL-10-600300 | PATCH | RHEL 10 must require the change of at least four character classes when passwords are changed."
   when:
@@ -721,21 +706,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600300 | PATCH | RHEL 10 must require the change of at least four character classes when passwords are changed."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600300 | PATCH | RHEL 10 must require the change of at least four character classes when passwords are changed. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_minclass
 
-    - name: "MEDIUM | RHEL-10-600300 | PATCH | RHEL 10 must require the change of at least four character classes when passwords are changed."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600300 | PATCH | RHEL 10 must require the change of at least four character classes when passwords are changed. | Set minclass"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_minclass.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*minclass[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= rhel10stig_pwquality_minclass | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*minclass\s*='
+        line: "minclass = {{ rhel10stig_pwquality_minclass }}"
 
 - name: "MEDIUM | RHEL-10-600310 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one numeric character be used."
   when:
@@ -752,21 +736,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600310 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one numeric character be used."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600310 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one numeric character be used. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_dcredit
 
-    - name: "MEDIUM | RHEL-10-600310 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one numeric character be used."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600310 | PATCH | RHEL 10 must enforce password complexity by requiring that at least one numeric character be used. | Set dcredit"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_dcredit.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*dcredit[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int <= rhel10stig_pwquality_dcredit | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*dcredit\s*='
+        line: "dcredit = {{ rhel10stig_pwquality_dcredit }}"
 
 - name: "MEDIUM | RHEL-10-600320 | PATCH | RHEL 10 must prevent the use of dictionary words for passwords."
   when:
@@ -783,21 +766,20 @@
     - login
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600320 | PATCH | RHEL 10 must prevent the use of dictionary words for passwords."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600320 | PATCH | RHEL 10 must prevent the use of dictionary words for passwords. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_dictcheck
 
-    - name: "MEDIUM | RHEL-10-600320 | PATCH | RHEL 10 must prevent the use of dictionary words for passwords."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600320 | PATCH | RHEL 10 must prevent the use of dictionary words for passwords. | Set dictcheck"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_dictcheck.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*dictcheck[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int == rhel10stig_pwquality_dictcheck | int)
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*dictcheck\s*='
+        line: "dictcheck = {{ rhel10stig_pwquality_dictcheck }}"
 
 - name: "MEDIUM | RHEL-10-600400 | AUDIT | RHEL 10 must allow only the root account to have unrestricted access to the system."
   when:
@@ -851,21 +833,17 @@
     - users
     - login
   block:
-    - name: "MEDIUM | RHEL-10-600405 | PATCH | RHEL 10 must enforce password complexity rules for the root account."
-      ansible.builtin.file:
-        path: /etc/security/pwquality.conf.d
-        state: directory
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600405 | PATCH | RHEL 10 must enforce password complexity rules for the root account. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_enforce_for_root
 
-    - name: "MEDIUM | RHEL-10-600405 | PATCH | RHEL 10 must enforce password complexity rules for the root account."
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+    - name: "MEDIUM | RHEL-10-600405 | PATCH | RHEL 10 must enforce password complexity rules for the root account. | Set enforce_for_root"
+      ansible.builtin.lineinfile:
+        path: /etc/security/pwquality.conf
+        regexp: '^\s*#?\s*enforce_for_root\s*$'
+        line: enforce_for_root
 
 - name: "MEDIUM | RHEL-10-600410 | PATCH | RHEL 10 must automatically lock an account when three unsuccessful login attempts occur."
   when: rhel10stig_600410
@@ -1026,9 +1004,7 @@
     - /etc/pam.d/system-auth
 
 - name: "MEDIUM | RHEL-10-600460 | PATCH | RHEL 10 must not have accounts configured with blank or null passwords."
-  when:
-    - rhel10stig_600460
-    - rhel10stig_disruption_high
+  when: rhel10stig_600460
   tags:
     - RHEL-10-600460
     - CAT2
@@ -1040,25 +1016,34 @@
     - users
     - pam
   block:
+    - name: "MEDIUM | RHEL-10-600460 | AUDIT | RHEL 10 must not have accounts configured with blank or null passwords. | Read shadow"
+      ansible.builtin.getent:
+        database: shadow
+        service: files
+
+    - name: "MEDIUM | RHEL-10-600460 | AUDIT | RHEL 10 must not have accounts configured with blank or null passwords. | List accounts with an empty password field"
+      ansible.builtin.set_fact:
+        discovered_empty_password_accounts: "{{ ansible_facts.getent_shadow | dict2items | selectattr('value.0', 'equalto', '') | map(attribute='key') | list }}"
+
     - name: "MEDIUM | RHEL-10-600460 | PATCH | RHEL 10 must not have accounts configured with blank or null passwords."
       when:
         - rhel10stig_disruption_high
-        - discovered_empty_password_accounts.stdout | length > 0
+        - discovered_empty_password_accounts | length > 0
       ansible.builtin.user:
         name: "{{ item }}"
         password_lock: true
-      loop: "{{ discovered_empty_password_accounts.stdout_lines }}"
+      loop: "{{ discovered_empty_password_accounts }}"
 
     - name: "MEDIUM | RHEL-10-600460 | WARN | RHEL 10 must not have accounts configured with blank or null passwords."
       when:
-        - discovered_empty_password_accounts.stdout | length > 0
+        - discovered_empty_password_accounts | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.debug:
-        msg: "Warning!! The following accounts have blank or null passwords: {{ discovered_empty_password_accounts.stdout_lines }}"
+        msg: "Warning!! The following accounts have blank or null passwords: {{ discovered_empty_password_accounts }}"
 
     - name: "MEDIUM | RHEL-10-600460 | WARN | RHEL 10 must not have accounts configured with blank or null passwords."
       when:
-        - discovered_empty_password_accounts.stdout | length > 0
+        - discovered_empty_password_accounts | length > 0
         - not rhel10stig_disruption_high
       ansible.builtin.import_tasks:
         file: warning_facts.yml
@@ -1077,24 +1062,22 @@
     - NIST800-53R4_IA-2
     - users
   block:
-    - name: "MEDIUM | RHEL-10-600470 | AUDIT | RHEL 10 must have a unique group ID (GID) for each group in /etc/group."
-      ansible.builtin.shell: |
-        set -o pipefail
-        getent passwd | cut -d: -f1 | sort -n | uniq -d
-      args:
-        executable: "{{ rhel10stig_shell_executable }}"
-      changed_when: false
-      failed_when: discovered_dup_group_check.rc not in [ 0, 1 ]
-      check_mode: false
-      register: discovered_dup_group_check
+    - name: "MEDIUM | RHEL-10-600470 | AUDIT | RHEL 10 must have a unique group ID (GID) for each group in /etc/group. | Read groups"
+      ansible.builtin.getent:
+        database: group
+        service: files
+
+    - name: "MEDIUM | RHEL-10-600470 | AUDIT | RHEL 10 must have a unique group ID (GID) for each group in /etc/group. | List duplicate GIDs"
+      ansible.builtin.set_fact:
+        discovered_dup_gids: "{{ ansible_facts.getent_group | dict2items | map(attribute='value.1') | community.general.counter | dict2items | selectattr('value', 'gt', 1) | map(attribute='key') | list }}"
 
     - name: "MEDIUM | RHEL-10-600470 | WARN | RHEL 10 must have a unique group ID (GID) for each group in /etc/group. | Warning"
-      when: discovered_dup_group_check.stdout | length > 0
+      when: discovered_dup_gids | length > 0
       ansible.builtin.debug:
-        msg: "Warning!! The following group names are duplicates: {{ discovered_dup_group_check.stdout_lines }}"
+        msg: "Warning!! These GIDs are shared by more than one group: {{ discovered_dup_gids }} (groups: {{ ansible_facts.getent_group | dict2items | selectattr('value.1', 'in', discovered_dup_gids) | map(attribute='key') | list }})"
 
     - name: "MEDIUM | RHEL-10-600470 | WARN | RHEL 10 must have a unique group ID (GID) for each group in /etc/group. | Warning count"
-      when: discovered_dup_group_check.stdout | length > 0
+      when: discovered_dup_gids | length > 0
       ansible.builtin.import_tasks:
         file: warning_facts.yml
       vars:
@@ -1125,7 +1108,6 @@
     - name: "MEDIUM | RHEL-10-600485 | PATCH | RHEL 10 must ensure the password complexity module in the system-auth file is configured for three or fewer retries. | Set if no pw required pam_pwquality"
       when:
         - discovered_pwquality_retry_conf_files.matched > 0
-        - item.path != '/etc/security/pwquality.conf.d/stig_passwd.conf'
       ansible.builtin.lineinfile:
         path: "{{ item.path }}"
         regexp: '^(retry\s*=\s*\d*)$'
@@ -1133,20 +1115,20 @@
         backrefs: true
       loop: "{{ discovered_pwquality_retry_conf_files.files }}"
 
-    - name: "MEDIUM | RHEL-10-600485 | PATCH | RHEL 10 must ensure the password complexity module in the system-auth file is configured for three or fewer retries. | Set if no pw required pam_pwquality"
+    - name: "MEDIUM | RHEL-10-600485 | PATCH | RHEL 10 must ensure the password complexity module in the system-auth file is configured for three or fewer retries. | Read pwquality.conf"
+      ansible.builtin.slurp:
+        src: /etc/security/pwquality.conf
+      failed_when: false
+      register: discovered_pwquality_conf_retry
+
+    - name: "MEDIUM | RHEL-10-600485 | PATCH | RHEL 10 must ensure the password complexity module in the system-auth file is configured for three or fewer retries. | Set retry"
+      vars:
+        discovered_pwquality_value: "{{ (discovered_pwquality_conf_retry.content | default('') | b64decode | regex_findall('(?m)^[ \\t]*retry[ \\t]*=[ \\t]*(-?[0-9]+)[ \\t]*$') | last) | default('', true) }}"
+      when: not (discovered_pwquality_value is match('^-?[0-9]+$') and discovered_pwquality_value | int >= 1 and discovered_pwquality_value | int <= rhel10stig_pam_retry | int)
       ansible.builtin.lineinfile:
         path: /etc/security/pwquality.conf
-        regexp: '^(retry\s*=\s*\d*)$'
-        line: '#\1'
-        backrefs: true
-
-    - name: "MEDIUM | RHEL-10-600485 | PATCH | RHEL 10 must ensure the password complexity module in the system-auth file is configured for three or fewer retries. | Replace if already exists"
-      ansible.builtin.template:
-        src: etc/security/pwquality.conf.d/stig_passwd.conf.j2
-        dest: /etc/security/pwquality.conf.d/stig_passwd.conf
-        mode: 'o-rwx'
-        owner: root
-        group: root
+        regexp: '^\s*retry\s*='
+        line: "retry = {{ rhel10stig_pam_retry }}"
 
 - name: "MEDIUM | RHEL-10-600500 | PATCH | RHEL 10 must restrict the use of the su command."
   when: rhel10stig_600500
@@ -1184,11 +1166,18 @@
     - NIST800-53R4_IA-11
     - sudo
     - privilege_escalation
-  ansible.builtin.lineinfile:
-    path: /etc/pam.d/sudo
-    regexp: ^(.*)pam_succeed_if(.*)
-    line: \1\2
-    backrefs: true
+  block:
+    - name: "MEDIUM | RHEL-10-600510 | PATCH | RHEL 10 must be configured to not bypass password requirements for privilege escalation. | Remove pam_succeed_if lines"
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/sudo
+        regexp: 'pam_succeed_if'
+        state: absent
+
+    - name: "MEDIUM | RHEL-10-600510 | PATCH | RHEL 10 must be configured to not bypass password requirements for privilege escalation. | Remove lines left without a module name"
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/sudo
+        regexp: '^\s*-?(auth|account|password|session)\s+(\[[^]]*\]|\S+)\s+\.so(\s|$)'
+        state: absent
 
 - name: "MEDIUM | RHEL-10-600520 | PATCH | RHEL 10 must restrict privilege elevation to authorized personnel."
   when: rhel10stig_600520
@@ -1237,7 +1226,7 @@
       loop: "{{ discovered_unauthorized_sudoers_entries.files }}"
 
     - name: "MEDIUM | RHEL-10-600520 | PATCH | RHEL 10 must restrict privilege elevation to authorized personnel."
-      when: not rhel10stig_disruption_high
+      when: rhel10stig_disruption_high
       ansible.builtin.lineinfile:
         path: /etc/sudoers
         regexp: '^(?!\s*#)(.*ALL\s*ALL=\(ALL(?::ALL|)\)\s*ALL.*)$'
@@ -1511,8 +1500,8 @@
     - pam
   ansible.builtin.lineinfile:
     path: /etc/pam.d/password-auth
-    regexp: ^(password\s+)(required|requisite|sufficient)pam_pwquality.so(.*)
-    line: 'password required pam_pwquality.so'
+    regexp: '^(\s*password\s+)(?:required|requisite|sufficient)(\s+pam_pwquality\.so\b.*)$'
+    line: '\1required\2'
     backrefs: true
 
 - name: "MEDIUM | RHEL-10-600630 | PATCH | RHEL 10 must ensure the password complexity module is enabled in the system-auth file."
@@ -1530,12 +1519,11 @@
     - pam
   ansible.builtin.lineinfile:
     path: /etc/pam.d/system-auth
-    regexp: ^(password\s+)(required|requisite|sufficient)pam_pwquality.so(.*)
+    regexp: '^(\s*password\s+)(?:required|requisite|sufficient)(\s+pam_pwquality\.so\b.*)$'
     line: '\1required\2'
     backrefs: true
 
 - name: "MEDIUM | RHEL-10-600650 | PATCH | RHEL 10 must ensure that the pam_unix.so module is configured in the password-auth file to use a FIPS 140-3-approved cryptographic hashing algorithm for system authentication."
-
   when: rhel10stig_600650
   tags:
     - RHEL-10-600650
@@ -1548,12 +1536,19 @@
     - V-281217
     - NIST800-53R4_IA-7
     - pam
-  ansible.builtin.lineinfile:
-    path: /etc/pam.d/password-auth
-    regexp: '^(password\s+)(required|requisite|sufficient)(\s+pam_pwquality.so.*)\ssha512\d(.*)'
-    line: '\1required\3 sha512"\4'
-    insertafter: '^password'
-    backrefs: true
+  block:
+    - name: "MEDIUM | RHEL-10-600650 | PATCH | RHEL 10 must ensure that the pam_unix.so module is configured in the password-auth file to use a FIPS 140-3-approved cryptographic hashing algorithm for system authentication. | Remove other hashing algorithms"
+      ansible.builtin.replace:
+        path: /etc/pam.d/password-auth
+        regexp: '^(password\s+(?:required|requisite|sufficient)\s+pam_unix\.so\b.*?)\s+(?:md5|bigcrypt|sha256|blowfish|gost_yescrypt|yescrypt)\b(.*)$'
+        replace: '\1\2'
+
+    - name: "MEDIUM | RHEL-10-600650 | PATCH | RHEL 10 must ensure that the pam_unix.so module is configured in the password-auth file to use a FIPS 140-3-approved cryptographic hashing algorithm for system authentication. | Add sha512"
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/password-auth
+        regexp: '^(password\s+(?:required|requisite|sufficient)\s+pam_unix\.so)((?:(?!\bsha512\b).)*)$'
+        line: '\1 sha512\2'
+        backrefs: true
 
 - name: "MEDIUM | RHEL-10-600700 | PATCH | RHEL 10 must be configured to use a sufficient number of hashing rounds for the shadow password suite."
   when:
@@ -1571,12 +1566,13 @@
     - NIST800-53R4_IA-7
     - pam
     - users
-  ansible.builtin.lineinfile:
-    path: /etc/pam.d/password-auth
-    regexp: '^(password\s+)(required|requisite|sufficient)(\s+pam_unix.so.*)(sha512)rounds=(\d+)(.*)'
-    line: '\1\2\3\4 rounds=\5\6'
-    insertafter: '^password'
-    backrefs: true
+  community.general.pamd:
+    name: system-auth
+    type: password
+    control: sufficient
+    module_path: pam_unix.so
+    module_arguments: 'sha512 rounds={{ rhel10stig_pam_rounds }}'
+    state: args_present
 
 # This rule need to be investigated
 # default is yescrypt and must use custom profile in order to change the value
@@ -1596,12 +1592,19 @@
     - NIST800-53R4_IA-7
     - fips
     - users
-  ansible.builtin.lineinfile:
-    path: /etc/pam.d/system-auth
-    regexp: '^(password\s+)(required|requisite|sufficient)(\s+pam_unix.so.*)sha512(.*)'
-    line: '\1\2\3 sha512\4'
-    insertafter: '^password'
-    backrefs: true
+  block:
+    - name: "MEDIUM | RHEL-10-600710 | PATCH | RHEL 10 must be configured to use a FIPS 140-3-approved cryptographic hashing algorithm for system authentication by ensuring that the pam_unix.so module is configured in the system-auth file. | Remove other hashing algorithms"
+      ansible.builtin.replace:
+        path: /etc/pam.d/system-auth
+        regexp: '^(password\s+(?:required|requisite|sufficient)\s+pam_unix\.so\b.*?)\s+(?:md5|bigcrypt|sha256|blowfish|gost_yescrypt|yescrypt)\b(.*)$'
+        replace: '\1\2'
+
+    - name: "MEDIUM | RHEL-10-600710 | PATCH | RHEL 10 must be configured to use a FIPS 140-3-approved cryptographic hashing algorithm for system authentication by ensuring that the pam_unix.so module is configured in the system-auth file. | Add sha512"
+      ansible.builtin.lineinfile:
+        path: /etc/pam.d/system-auth
+        regexp: '^(password\s+(?:required|requisite|sufficient)\s+pam_unix\.so)((?:(?!\bsha512\b).)*)$'
+        line: '\1 sha512\2'
+        backrefs: true
 
 - name: "MEDIUM | RHEL-10-600720 | PATCH | RHEL 10 must be configured so that password-auth uses a sufficient number of hashing rounds."
   when:

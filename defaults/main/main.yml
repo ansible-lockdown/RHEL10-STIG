@@ -76,7 +76,8 @@ system_is_ec2: false
 # Set true if the host routes traffic, so the IPv4 and IPv6 forwarding controls are not enforced.
 rhel10stig_system_is_router: false
 
-# Set true if the host uses IPv6, so the IPv6 kernel parameter controls are applied.
+# Set true if the host uses IPv6, so the IPv6 kernel parameter controls (RHEL-10-800220 to
+# RHEL-10-800280) are applied. With false, the role warns when IPv6 is enabled on the host.
 rhel10stig_system_uses_ipv6: false
 
 # Set true if a graphical desktop is approved on this host. With false, the role makes sure the
@@ -367,8 +368,9 @@ rhel10stig_aide_db_new_file: /var/lib/aide/aide.db.new.gz
 # Active AIDE database.
 rhel10stig_aide_db_file: /var/lib/aide/aide.db.gz
 
-# Scheduled AIDE check, at least weekly. The cron file path depends on the schedule.
-rhel10stig_aide_cron_file: /etc/cron.daily/aide  # NOTE the path may change if not running daily
+# Scheduled AIDE check, at least weekly. The entry uses crontab syntax (schedule and user), so
+# the file belongs in /etc/cron.d. A file in /etc/cron.daily must be an executable script.
+rhel10stig_aide_cron_file: /etc/cron.d/aide
 rhel10stig_aide_cron_day: '*'
 rhel10stig_aide_cron_hour: '4'
 rhel10stig_aide_cron_minute: '30'
